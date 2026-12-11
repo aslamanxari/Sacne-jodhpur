@@ -1,0 +1,21 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Environment & Logs
+.env
+.env.*
+*.log
+*.tmp
+*.bak
+
+# Dependencies (if added later)
+vendor/
+node_modules/
+
+# Uncomment below if deploying a public repo or managing uploads separately
+# config/database.php
+# public/uploads/*
