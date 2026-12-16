@@ -3,8 +3,9 @@ Options -Indexes
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
-    # Block direct access to internal directories
+    # Block direct access to internal directories and private upload folders
     RewriteRule ^(config|core|database|views)/ - [F,L]
+    RewriteRule ^public/uploads/(tc|enquiries)/ - [F,L]
 
     # Clean /admin -> admin/index.php and /admin/slug -> admin/slug.php
     RewriteRule ^admin/?$ admin/index.php [QSA,L]
@@ -26,4 +27,5 @@ Options -Indexes
     Header set X-Content-Type-Options "nosniff"
     Header set X-Frame-Options "SAMEORIGIN"
     Header set Referrer-Policy "strict-origin-when-cross-origin"
+    Header set Permissions-Policy "geolocation=(), microphone=(), camera=()"
 </IfModule>

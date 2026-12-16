@@ -42,14 +42,19 @@ $router->get('', function () {
 $router->get('sitemap.xml', function () {
     header('Content-Type: application/xml; charset=utf-8');
     $pages = db()->query('SELECT slug, updated_at FROM pages WHERE is_published = 1')->fetchAll();
+    $blogPosts = db()->query('SELECT slug, updated_at FROM blog_posts WHERE is_published = 1 ORDER BY publish_date DESC')->fetchAll();
     $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
     $host = $scheme . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost');
 
     echo "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
     echo "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
     echo "  <url><loc>" . e($host . url('/')) . "</loc><priority>1.0</priority></url>\n";
+    echo "  <url><loc>" . e($host . url('blog')) . "</loc><priority>0.8</priority></url>\n";
     foreach ($pages as $p) {
         echo "  <url><loc>" . e($host . url($p['slug'])) . "</loc><lastmod>" . e(date('Y-m-d', strtotime($p['updated_at']))) . "</lastmod></url>\n";
+    }
+    foreach ($blogPosts as $bp) {
+        echo "  <url><loc>" . e($host . url('blog/' . $bp['slug'])) . "</loc><lastmod>" . e(date('Y-m-d', strtotime($bp['updated_at']))) . "</lastmod></url>\n";
     }
     echo "</urlset>";
     exit;
@@ -84,6 +89,24 @@ $router->post('submit-enquiry', function () {
         flash('public', 'Please provide your name and phone or email.', 'error');
         redirect($returnTarget);
     }
+
+    // Rate limit enquiry submissions: max 5 per 5 minutes per IP
+    $eqIpKey = md5((string)($_SERVER['REMOTE_ADDR'] ?? 'cli'));
+    $eqRlFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'sacne_eq_rl_' . $eqIpKey . '.json';
+    $eqNow = time();
+    $eqHits = [];
+    if (is_file($eqRlFile)) {
+        $eqDecoded = json_decode((string)@file_get_contents($eqRlFile), true);
+        if (is_array($eqDecoded)) {
+            $eqHits = array_values(array_filter($eqDecoded, static fn($ts): bool => is_int($ts) && ($eqNow - $ts) < 300));
+        }
+    }
+    if (count($eqHits) >= 5) {
+        flash('public', 'Too many submissions. Please wait a few minutes before trying again.', 'error');
+        redirect($returnTarget);
+    }
+    $eqHits[] = $eqNow;
+    @file_put_contents($eqRlFile, json_encode($eqHits), LOCK_EX);
     if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
         flash('public', 'Please enter a valid email address.', 'error');
         redirect($returnTarget);
@@ -118,8 +141,171 @@ $router->post('submit-enquiry', function () {
     redirect($returnTarget);
 });
 
-// Dynamic CMS Page Route
-$router->get('([a-zA-Z0-9_-]+)', function (string $slug) {
+// Blog Index Route
+$router->get('blog', function () {
+    $pdo = db();
+    $posts = $pdo->query('SELECT * FROM blog_posts WHERE is_published = 1 ORDER BY publish_date DESC, id DESC')->fetchAll();
+    $catRows = $pdo->query('SELECT name FROM blog_categories WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')->fetchAll(PDO::FETCH_COLUMN);
+
+    $postCats = [];
+    foreach ($posts as $p) {
+        $c = trim((string)($p['category'] ?? ''));
+        if ($c !== '') {
+            $postCats[$c] = true;
+        }
+    }
+
+    $categories = ['All'];
+    foreach ($catRows as $c) {
+        $c = trim((string)$c);
+        if ($c !== '' && isset($postCats[$c]) && !in_array($c, $categories, true)) {
+            $categories[] = $c;
+        }
+    }
+    foreach (array_keys($postCats) as $c) {
+        if (!in_array($c, $categories, true)) {
+            $categories[] = $c;
+        }
+    }
+
+    $heading = setting('blog_heading', 'Blog & Resources');
+    View::render('pages/blog', [
+        'pageTitle'  => $heading . ' | ' . setting('site_short_name', 'SACNE'),
+        'metaDesc'   => setting('blog_sub_heading', setting('seo_description')),
+        'badge'      => setting('blog_badge', 'JOURNAL & INSIGHTS'),
+        'heading'    => $heading,
+        'subHeading' => setting('blog_sub_heading', 'Reflections on integral education, student activities, and campus life.'),
+        'categories' => $categories,
+        'posts'      => $posts,
+    ]);
+});
+
+// Blog Detail Route
+$router->get('blog/([a-zA-Z0-9_-]+)', function (string $slug) {
+    $pdo = db();
+    $stmt = $pdo->prepare('SELECT * FROM blog_posts WHERE slug = ? AND is_published = 1 LIMIT 1');
+    $stmt->execute([$slug]);
+    $post = $stmt->fetch();
+
+    if (!$post) {
+        http_response_code(404);
+        View::render('errors/404', ['pageTitle' => 'Article Not Found']);
+        return;
+    }
+
+    $relatedStmt = $pdo->prepare('SELECT id, title, slug, category, publish_date, summary FROM blog_posts WHERE is_published = 1 AND id != ? ORDER BY publish_date DESC, id DESC LIMIT 3');
+    $relatedStmt->execute([(int)$post['id']]);
+    $relatedPosts = $relatedStmt->fetchAll();
+
+    $metaTitle = trim((string)($post['meta_title'] ?? '')) ?: $post['title'];
+    $metaDesc = trim((string)($post['meta_description'] ?? '')) ?: trim((string)($post['summary'] ?? '')) ?: setting('seo_description');
+
+    View::render('pages/blog-detail', [
+        'pageTitle'    => $metaTitle . ' | ' . setting('site_short_name', 'SACNE'),
+        'metaDesc'     => $metaDesc,
+        'post'         => $post,
+        'relatedPosts' => $relatedPosts,
+    ]);
+});
+
+// Protected Transfer Certificate File Stream
+$router->get('tc-file/([0-9]+)', function (string $idStr) {
+    $id = (int)$idStr;
+    $exp = (int)($_GET['exp'] ?? 0);
+    $sig = (string)($_GET['sig'] ?? '');
+    $dl = !empty($_GET['dl']);
+    $isAdmin = Auth::check();
+
+    if (!$isAdmin) {
+        if ($exp < time() || $sig === '') {
+            http_response_code(403);
+            exit('Download link expired. Please verify your Transfer Certificate again.');
+        }
+        $expected = hash_hmac('sha256', $id . '|' . $exp, Auth::csrfToken());
+        if (!hash_equals($expected, $sig)) {
+            http_response_code(403);
+            exit('Invalid download signature.');
+        }
+    }
+
+    $sql = $isAdmin
+        ? 'SELECT tc_number, student_name, pdf_path FROM transfer_certificates WHERE id = ? LIMIT 1'
+        : 'SELECT tc_number, student_name, pdf_path FROM transfer_certificates WHERE id = ? AND is_active = 1 LIMIT 1';
+    $stmt = db()->prepare($sql);
+    $stmt->execute([$id]);
+    $row = $stmt->fetch();
+    if (!$row || empty($row['pdf_path'])) {
+        http_response_code(404);
+        exit('Transfer Certificate file not found.');
+    }
+
+    $uploadBase = realpath(UPLOAD_PATH);
+    $absPath = realpath(UPLOAD_PATH . '/' . ltrim((string)$row['pdf_path'], '/'));
+    if (!$uploadBase || !$absPath || !str_starts_with($absPath, $uploadBase . DIRECTORY_SEPARATOR) || !is_file($absPath)) {
+        http_response_code(404);
+        exit('Transfer Certificate file not found.');
+    }
+
+    $ext = strtolower(pathinfo($absPath, PATHINFO_EXTENSION));
+    $mime = match ($ext) {
+        'pdf'  => 'application/pdf',
+        'jpg', 'jpeg' => 'image/jpeg',
+        'png'  => 'image/png',
+        'webp' => 'image/webp',
+        'gif'  => 'image/gif',
+        default => 'application/octet-stream',
+    };
+    $safeName = preg_replace('/[^a-zA-Z0-9_-]/', '_', ($row['tc_number'] ?: 'TC') . '_' . ($row['student_name'] ?: 'certificate')) . ($ext ? '.' . $ext : '');
+
+    header('Content-Type: ' . $mime);
+    header('Content-Length: ' . (string)filesize($absPath));
+    header('Content-Disposition: ' . ($dl ? 'attachment' : 'inline') . '; filename="' . $safeName . '"');
+    header('X-Content-Type-Options: nosniff');
+    header('X-Robots-Tag: noindex, nofollow');
+    header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+    readfile($absPath);
+    exit;
+});
+
+// Admin-only Enquiry Attachment Stream
+$router->get('enquiry-file/([0-9]+)', function (string $idStr) {
+    if (!Auth::check()) {
+        http_response_code(403);
+        exit('Admin authentication required.');
+    }
+    $stmt = db()->prepare('SELECT attachment_path FROM enquiries WHERE id = ? LIMIT 1');
+    $stmt->execute([(int)$idStr]);
+    $row = $stmt->fetch();
+    if (!$row || empty($row['attachment_path'])) {
+        http_response_code(404);
+        exit('Attachment not found.');
+    }
+    $uploadBase = realpath(UPLOAD_PATH);
+    $absPath = realpath(UPLOAD_PATH . '/' . ltrim((string)$row['attachment_path'], '/'));
+    if (!$uploadBase || !$absPath || !str_starts_with($absPath, $uploadBase . DIRECTORY_SEPARATOR) || !is_file($absPath)) {
+        http_response_code(404);
+        exit('Attachment not found.');
+    }
+    $ext = strtolower(pathinfo($absPath, PATHINFO_EXTENSION));
+    $mime = match ($ext) {
+        'pdf' => 'application/pdf',
+        'doc' => 'application/msword',
+        'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'jpg', 'jpeg' => 'image/jpeg',
+        'png' => 'image/png',
+        default => 'application/octet-stream',
+    };
+    header('Content-Type: ' . $mime);
+    header('Content-Length: ' . (string)filesize($absPath));
+    header('Content-Disposition: inline; filename="' . basename($absPath) . '"');
+    header('X-Content-Type-Options: nosniff');
+    header('X-Robots-Tag: noindex, nofollow');
+    readfile($absPath);
+    exit;
+});
+
+// Dynamic CMS Page Route (GET + POST for TC verification)
+$handleCmsPage = function (string $slug) {
     $pdo = db();
     $stmt = $pdo->prepare('SELECT * FROM pages WHERE slug = ? AND is_published = 1 LIMIT 1');
     $stmt->execute([$slug]);
@@ -143,27 +329,123 @@ $router->get('([a-zA-Z0-9_-]+)', function (string $slug) {
         $data['items'] = $pdo->query('SELECT gi.*, gc.slug AS cat_slug, gc.name AS cat_name FROM gallery_items gi JOIN gallery_categories gc ON gc.id = gi.category_id WHERE gi.is_active = 1 ORDER BY gi.sort_order ASC, gi.id DESC')->fetchAll();
         View::render('pages/gallery', $data);
     } elseif ($tpl === 'tc') {
-        $q = trim($_GET['q'] ?? '');
-        $data['query'] = $q;
-        $data['results'] = [];
-        if ($q !== '') {
-            $tcStmt = $pdo->prepare('SELECT * FROM transfer_certificates WHERE is_active = 1 AND (tc_number LIKE ? OR admission_number LIKE ? OR student_name LIKE ? OR father_name LIKE ?) ORDER BY id DESC');
-            $like = '%' . $q . '%';
-            $tcStmt->execute([$like, $like, $like, $like]);
-            $data['results'] = $tcStmt->fetchAll();
+        $isPost = ($_SERVER['REQUEST_METHOD'] === 'POST');
+        $src = $isPost ? $_POST : [];
+        $mode = (($src['mode'] ?? '') === 'number') ? 'number' : 'student';
+        $q = trim((string)($src['q'] ?? ''));
+        $studentName = trim((string)preg_replace('/\s+/', ' ', (string)($src['student_name'] ?? '')));
+        $dobRaw = trim((string)($src['dob'] ?? ''));
+        $dob = parse_dmy_date($dobRaw) ?? '';
+        $rollNo = trim((string)($src['roll_number'] ?? ''));
+        $classLeft = trim((string)($src['class_left'] ?? ''));
+        $acadYear = trim((string)($src['academic_year'] ?? ''));
+
+        if ($q !== '' && $studentName === '' && !isset($src['mode'])) {
+            $mode = 'number';
         }
+
+        $data['mode'] = $mode;
+        $data['query'] = $q;
+        $data['filters'] = [
+            'student_name'  => $studentName,
+            'dob'           => $dobRaw !== '' ? ($dob !== '' ? format_dmy_date($dob) : $dobRaw) : '',
+            'roll_number'   => $rollNo,
+            'class_left'    => $classLeft,
+            'academic_year' => $acadYear,
+        ];
+        $data['results'] = [];
+        $data['searched'] = false;
+        $data['tcError'] = '';
+
+        $isTcLookup = ($mode === 'number' && $q !== '') || ($mode === 'student' && ($studentName !== '' || $dob !== '' || $rollNo !== ''));
+        if ($isTcLookup) {
+            header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+            header('Pragma: no-cache');
+            header('X-Robots-Tag: noindex, nofollow');
+            $data['searched'] = true;
+
+            // Rate limit TC lookups: max 15 searches per 120 seconds per IP
+            $ipKey = md5((string)($_SERVER['REMOTE_ADDR'] ?? 'cli'));
+            $rlFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'sacne_tc_rl_' . $ipKey . '.json';
+            $now = time();
+            $hits = [];
+            if (is_file($rlFile)) {
+                $decoded = json_decode((string)@file_get_contents($rlFile), true);
+                if (is_array($decoded)) {
+                    $hits = array_values(array_filter($decoded, static fn($ts): bool => is_int($ts) && ($now - $ts) < 120));
+                }
+            }
+            if (count($hits) >= 15) {
+                http_response_code(429);
+                $data['tcError'] = 'Too many verification attempts. Please wait a couple of minutes and try again.';
+            } else {
+                $hits[] = $now;
+                @file_put_contents($rlFile, json_encode($hits), LOCK_EX);
+
+                $tcEscLike = static fn(string $v): string => strtr($v, ['\\' => '\\\\', '%' => '\\%', '_' => '\\_']);
+
+                if ($mode === 'number') {
+                    if (mb_strlen($q) < 4) {
+                        $data['tcError'] = 'Please enter the full TC Number or Admission Number (at least 4 characters).';
+                    } else {
+                        $sql = 'SELECT * FROM transfer_certificates WHERE is_active = 1 AND (LOWER(tc_number) = LOWER(?) OR LOWER(admission_number) = LOWER(?))';
+                        $params = [$q, $q];
+                        if ($dob !== '') {
+                            $sql .= ' AND date_of_birth = ?';
+                            $params[] = $dob;
+                        }
+                        $sql .= ' ORDER BY id DESC';
+                        $tcStmt = $pdo->prepare($sql);
+                        $tcStmt->execute($params);
+                        $data['results'] = $tcStmt->fetchAll();
+                    }
+                } else {
+                    if (mb_strlen($studentName) < 2 || $dob === '') {
+                        $data['tcError'] = 'Please enter both Student Full Name and valid Date of Birth (dd/mm/yyyy).';
+                    } else {
+                        $sql = 'SELECT * FROM transfer_certificates WHERE is_active = 1 AND LOWER(TRIM(student_name)) = LOWER(?) AND date_of_birth = ?';
+                        $params = [$studentName, $dob];
+                        if ($rollNo !== '') {
+                            $sql .= ' AND LOWER(TRIM(roll_number)) = LOWER(?)';
+                            $params[] = $rollNo;
+                        }
+                        if ($classLeft !== '') {
+                            $sql .= ' AND class_left = ?';
+                            $params[] = $classLeft;
+                        }
+                        if ($acadYear !== '') {
+                            $sql .= ' AND academic_year = ?';
+                            $params[] = $acadYear;
+                        }
+                        $sql .= ' ORDER BY id DESC';
+                        $tcStmt = $pdo->prepare($sql);
+                        $tcStmt->execute($params);
+                        $data['results'] = $tcStmt->fetchAll();
+                    }
+                }
+            }
+        }
+
+        $data['classOptions'] = $pdo->query("SELECT DISTINCT class_left FROM transfer_certificates WHERE is_active = 1 AND class_left IS NOT NULL AND class_left != '' ORDER BY class_left ASC")->fetchAll(PDO::FETCH_COLUMN);
+        $data['yearOptions'] = $pdo->query("SELECT DISTINCT academic_year FROM transfer_certificates WHERE is_active = 1 AND academic_year IS NOT NULL AND academic_year != '' ORDER BY academic_year DESC")->fetchAll(PDO::FETCH_COLUMN);
         View::render('pages/tc', $data);
-    } elseif ($tpl === 'disclosure') {
-        $data['documents'] = $pdo->query('SELECT * FROM documents WHERE is_active = 1 ORDER BY doc_type ASC, sort_order ASC, id DESC')->fetchAll();
-        View::render('pages/disclosure', $data);
-    } elseif ($tpl === 'team') {
-        $data['members'] = $pdo->query('SELECT * FROM team_members WHERE is_active = 1 ORDER BY sort_order ASC, id ASC')->fetchAll();
-        View::render('pages/team', $data);
     } elseif (in_array($tpl, ['admission', 'contact', 'career'], true)) {
         View::render('pages/' . $tpl, $data);
     } else {
         View::render('page', $data);
     }
+};
+
+$router->get('([a-zA-Z0-9_-]+)', $handleCmsPage);
+$router->post('([a-zA-Z0-9_-]+)', function (string $slug) use ($handleCmsPage) {
+    $stmt = db()->prepare('SELECT template FROM pages WHERE slug = ? AND is_published = 1 LIMIT 1');
+    $stmt->execute([$slug]);
+    if ($stmt->fetchColumn() !== 'tc') {
+        http_response_code(405);
+        exit('Method Not Allowed');
+    }
+    Auth::requireCsrf();
+    $handleCmsPage($slug);
 });
 
 $router->dispatch($_SERVER['REQUEST_METHOD'], current_route());

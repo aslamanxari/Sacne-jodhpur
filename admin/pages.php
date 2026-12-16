@@ -16,6 +16,52 @@ function clean_block_text(string $s): string
     return trim((string)preg_replace('/\s+/', ' ', $s));
 }
 
+function dom_to_inline_text(DOMNode $node): string
+{
+    $out = '';
+    foreach ($node->childNodes as $child) {
+        if ($child->nodeType === XML_TEXT_NODE) {
+            $out .= str_replace("\xC2\xA0", ' ', $child->nodeValue);
+        } elseif ($child->nodeType === XML_ELEMENT_NODE) {
+            $t = strtolower($child->nodeName);
+            if ($t === 'br') {
+                $out .= "\n";
+            } elseif ($t === 'strong' || $t === 'b') {
+                $inner = clean_block_text(dom_to_inline_text($child));
+                if ($inner !== '') {
+                    $out .= '**' . $inner . '**';
+                }
+            } elseif ($t === 'a') {
+                $href = trim($child->attributes?->getNamedItem('href')?->nodeValue ?? '');
+                $inner = clean_block_text(dom_to_inline_text($child));
+                if ($inner !== '' && $href !== '' && $href !== '#') {
+                    $out .= '[' . $inner . '](' . $href . ')';
+                } else {
+                    $out .= $inner;
+                }
+            } else {
+                $out .= dom_to_inline_text($child);
+            }
+        }
+    }
+    return trim((string)preg_replace('/[ \t]+/', ' ', $out));
+}
+
+function inline_text_to_html(string $text): string
+{
+    $escaped = e(trim($text));
+    $escaped = preg_replace('/\*\*([^*\n]+)\*\*/', '<strong>$1</strong>', $escaped);
+    $escaped = preg_replace_callback('/\[([^\]]+)\]\(([^)\s]+)\)/', function ($m) {
+        $url = html_entity_decode($m[2], ENT_QUOTES, 'UTF-8');
+        if (!preg_match('~^(https?://|/|#)~i', $url)) {
+            return $m[1];
+        }
+        $ext = preg_match('#^https?://#i', $url) ? ' target="_blank" rel="noopener noreferrer"' : '';
+        return '<a href="' . e($url) . '"' . $ext . '>' . $m[1] . '</a>';
+    }, $escaped);
+    return str_replace("\n", '<br>', $escaped);
+}
+
 function parse_html_to_blocks(string $html): array
 {
     if (trim($html) === '') {
@@ -30,13 +76,18 @@ function parse_html_to_blocks(string $html): array
     $seenImgs = [];
     $seenIframes = [];
 
-    $nodes = $xp->query('//h1 | //h2 | //h3 | //h4 | //p | //ul | //ol | //table | //div[contains(concat(" ", normalize-space(@class), " "), " divide-y ")] | //div[contains(concat(" ", normalize-space(@class), " "), " md:grid-cols-12 ")] | //div[contains(concat(" ", normalize-space(@class), " "), " space-y-3 ") and .//div[contains(@class, "text-accent-ink")]] | //img | //video | //iframe | //figcaption | //a | //div[text()[normalize-space()!=\'\'] and not(*)]');
+    $nodes = $xp->query('//h1 | //h2 | //h3 | //h4 | //p | //ul | //ol | //table | //div[@data-school-contact-card="1"] | //div[@data-page-enquiry-form="1"] | //div[contains(concat(" ", normalize-space(@class), " "), " divide-y ")] | //div[contains(concat(" ", normalize-space(@class), " "), " md:grid-cols-12 ")] | //div[contains(concat(" ", normalize-space(@class), " "), " space-y-3 ") and .//div[contains(@class, "text-accent-ink")]] | //img | //video | //iframe | //figcaption | //a | //div[text()[normalize-space()!=\'\'] and not(*)]');
     foreach ($nodes as $n) {
         $tag = strtolower($n->nodeName);
         $cls = ' ' . trim((string)($n->attributes?->getNamedItem('class')?->nodeValue ?? '')) . ' ';
-        $isDivideY = ($tag === 'div' && str_contains($cls, ' divide-y '));
+        $isContactCard = ($tag === 'div' && (($n->attributes?->getNamedItem('data-school-contact-card')?->nodeValue ?? '') === '1' || str_contains($cls, ' school-contact-card ')));
+        $isEnquiryForm = ($tag === 'div' && (($n->attributes?->getNamedItem('data-page-enquiry-form')?->nodeValue ?? '') === '1' || str_contains($cls, ' page-enquiry-form ')));
+        $isDivideY = (!$isContactCard && !$isEnquiryForm && $tag === 'div' && str_contains($cls, ' divide-y '));
         $isSplitCard = ($tag === 'div' && str_contains($cls, ' md:grid-cols-12 '));
         $isIntro = ($tag === 'div' && str_contains($cls, ' space-y-3 ') && $xp->query('.//div[contains(@class, "text-accent-ink")]', $n)->length > 0);
+        if (!$isContactCard && $xp->query('ancestor::div[@data-school-contact-card="1"]', $n)->length > 0) {
+            continue;
+        }
         if ($tag !== 'table' && $xp->query('ancestor::table', $n)->length > 0) {
             continue;
         }
@@ -84,10 +135,11 @@ function parse_html_to_blocks(string $html): array
             $pNode = $xp->query('.//p[1]', $n)->item(0);
             $aNode = $xp->query('.//a[1]', $n)->item(0);
             $firstDiv = $xp->query('./div[1]', $n)->item(0);
-            $imgInFirstDiv = $firstDiv && $xp->query('.//img', $firstDiv)->length > 0;
+            $firstDivCls = $firstDiv ? ($firstDiv->attributes?->getNamedItem('class')?->nodeValue ?? '') : '';
+            $imgInFirstDiv = $firstDiv && ($xp->query('.//img', $firstDiv)->length > 0 || str_contains($firstDivCls, 'md:col-span-5'));
             $blocks[] = [
                 'type'       => 'split_card',
-                'style'      => str_contains($cls, 'bg-[#F6F4EF]') ? 'card' : 'plain',
+                'style'      => (str_contains($cls, 'bg-[#F6F4EF]') || (str_contains($cls, 'bg-white') && str_contains($cls, 'border'))) ? 'card' : 'plain',
                 'image_side' => $imgInFirstDiv ? 'left' : 'right',
                 'image_src'  => $imgNode ? trim($imgNode->getAttribute('src')) : '',
                 'image_alt'  => $imgNode ? trim($imgNode->getAttribute('alt')) : '',
@@ -96,6 +148,28 @@ function parse_html_to_blocks(string $html): array
                 'text'       => $pNode ? clean_block_text($pNode->textContent) : '',
                 'link_text'  => $aNode ? clean_block_text($aNode->textContent) : '',
                 'link_url'   => $aNode ? trim($aNode->getAttribute('href')) : '',
+            ];
+        } elseif ($isContactCard) {
+            $cPair = trim((string)($n->attributes?->getNamedItem('data-pair-order')?->nodeValue ?? 'auto'));
+            if (!in_array($cPair, ['auto', 'card_left', 'form_left', 'stacked'], true)) {
+                $cPair = 'auto';
+            }
+            $blocks[] = [
+                'type'        => 'contact_card',
+                'heading'     => trim((string)($n->attributes?->getNamedItem('data-heading')?->nodeValue ?? '')),
+                'description' => trim((string)($n->attributes?->getNamedItem('data-description')?->nodeValue ?? '')),
+                'pair_order'  => $cPair,
+            ];
+        } elseif ($isEnquiryForm) {
+            $pairOrder = trim((string)($n->attributes?->getNamedItem('data-pair-order')?->nodeValue ?? 'auto'));
+            if (!in_array($pairOrder, ['auto', 'card_left', 'form_left', 'stacked'], true)) {
+                $pairOrder = 'auto';
+            }
+            $blocks[] = [
+                'type'       => 'enquiry_form',
+                'heading'    => trim((string)($n->attributes?->getNamedItem('data-heading')?->nodeValue ?? 'Send us a message')),
+                'button'     => trim((string)($n->attributes?->getNamedItem('data-button')?->nodeValue ?? 'Send Message')),
+                'pair_order' => $pairOrder,
             ];
         } elseif ($isDivideY) {
             $rows = [];
@@ -126,10 +200,10 @@ function parse_html_to_blocks(string $html): array
             }
             $a = $xp->query('.//a', $n)->item(0);
             $href = $a ? trim($a->getAttribute('href')) : '';
-            if ($href !== '') {
+            if ($href !== '' && $t === clean_block_text($a->textContent)) {
                 $blocks[] = ['type' => 'link', 'text' => $t, 'url' => $href];
             } else {
-                $blocks[] = ['type' => 'text', 'text' => $t, 'url' => ''];
+                $blocks[] = ['type' => 'text', 'text' => dom_to_inline_text($n), 'url' => ''];
             }
         } elseif ($tag === 'a') {
             $t = clean_block_text($n->textContent);
@@ -141,13 +215,13 @@ function parse_html_to_blocks(string $html): array
         } elseif ($tag === 'ul' || $tag === 'ol') {
             $lines = [];
             foreach ($xp->query('./li', $n) as $li) {
-                $lt = clean_block_text($li->textContent);
+                $lt = dom_to_inline_text($li);
                 if ($lt !== '') {
                     $lines[] = $lt;
                 }
             }
             if ($lines) {
-                $blocks[] = ['type' => 'list', 'items' => implode("\n", $lines)];
+                $blocks[] = ['type' => 'list', 'ordered' => ($tag === 'ol'), 'items' => implode("\n", $lines)];
             }
         } elseif ($tag === 'img') {
             $src = trim($n->getAttribute('src'));
@@ -180,7 +254,7 @@ function parse_html_to_blocks(string $html): array
             foreach ($xp->query('.//tr', $n) as $tr) {
                 $cells = [];
                 foreach ($xp->query('./th|./td', $tr) as $td) {
-                    $cells[] = clean_block_text($td->textContent);
+                    $cells[] = strtolower($td->nodeName) === 'td' ? dom_to_inline_text($td) : clean_block_text($td->textContent);
                 }
                 if ($cells) {
                     $rows[] = $cells;
@@ -281,23 +355,23 @@ function blocks_to_html(array $blocks): string
                 continue;
             }
             $wrapCls = $style === 'card'
-                ? 'rounded-xl border border-hairline bg-[#F6F4EF] p-6 sm:p-8 grid grid-cols-1 md:grid-cols-12 gap-6 items-center'
-                : 'grid grid-cols-1 md:grid-cols-12 gap-6 items-center py-2';
+                ? 'rounded-xl border border-hairline bg-[#F6F4EF] p-6 sm:p-8 grid grid-cols-1 md:grid-cols-12 gap-6 sm:gap-8 items-center'
+                : 'grid grid-cols-1 md:grid-cols-12 gap-6 sm:gap-8 items-center py-2';
             $imgCol = '<div class="md:col-span-5">';
             if ($imgSrc !== '') {
                 $imgCol .= '<img src="' . e($imgSrc) . '" alt="' . e($imgAlt) . '" class="w-full aspect-[4/3] rounded-xl object-cover border border-hairline">';
             }
             $imgCol .= '</div>';
 
-            $txtCol = '<div class="md:col-span-7 space-y-2">';
+            $txtCol = '<div class="md:col-span-7 space-y-3">';
             if ($eyebrow !== '') {
-                $txtCol .= '<div class="text-xs font-medium text-accent-ink">' . e($eyebrow) . '</div>';
+                $txtCol .= '<div class="text-sm font-medium text-accent-ink">' . e($eyebrow) . '</div>';
             }
             if ($heading !== '') {
-                $txtCol .= '<h2 class="text-2xl font-serif-heading text-[#1F2421]">' . e($heading) . '</h2>';
+                $txtCol .= '<h2 class="text-2xl sm:text-3xl font-serif-heading text-[#162B4D] leading-snug">' . e($heading) . '</h2>';
             }
             if ($text !== '') {
-                $txtCol .= '<p class="text-sm text-[#4A524C] leading-relaxed">' . e($text) . '</p>';
+                $txtCol .= '<p class="text-sm sm:text-base text-[#4A524C] leading-relaxed">' . e($text) . '</p>';
             }
             if ($linkText !== '' && $linkUrl !== '') {
                 $txtCol .= '<a href="' . e($linkUrl) . '" class="inline-flex items-center gap-1.5 text-sm font-medium text-[#A84F1A] hover:text-[#1F2421] pt-1 transition-colors duration-150">' . e($linkText) . '</a>';
@@ -308,23 +382,26 @@ function blocks_to_html(array $blocks): string
         } elseif ($type === 'heading') {
             $text = trim((string)($b['text'] ?? ''));
             $url = trim((string)($b['url'] ?? ''));
+            $lvlRaw = (string)($b['level'] ?? 'h2');
+            $lvl = in_array($lvlRaw, ['h1', 'h2', 'h3', 'h4'], true) ? $lvlRaw : 'h2';
             if ($text === '') {
                 continue;
             }
             $clsAttr = $hasRichBlocks ? ' class="text-2xl font-serif-heading text-[#1F2421]"' : '';
-            $out[] = $url !== '' ? '<h2' . $clsAttr . '><a href="' . e($url) . '">' . e($text) . '</a></h2>' : '<h2' . $clsAttr . '>' . e($text) . '</h2>';
+            $out[] = $url !== '' ? '<' . $lvl . $clsAttr . '><a href="' . e($url) . '">' . e($text) . '</a></' . $lvl . '>' : '<' . $lvl . $clsAttr . '>' . e($text) . '</' . $lvl . '>';
         } elseif ($type === 'text' || $type === 'link') {
             $text = trim((string)($b['text'] ?? ''));
             $url = trim((string)($b['url'] ?? ''));
             if ($text === '') {
                 continue;
             }
-            $out[] = $url !== '' ? '<p><a href="' . e($url) . '">' . e($text) . '</a></p>' : '<p>' . e($text) . '</p>';
+            $out[] = $url !== '' ? '<p><a href="' . e($url) . '">' . e($text) . '</a></p>' : '<p>' . inline_text_to_html($text) . '</p>';
         } elseif ($type === 'list') {
             $lines = array_filter(array_map('trim', explode("\n", (string)($b['items'] ?? ''))), fn($l) => $l !== '');
             if ($lines) {
-                $lis = implode('', array_map(fn($l) => '<li>' . e($l) . '</li>', $lines));
-                $out[] = '<ul>' . $lis . '</ul>';
+                $listTag = !empty($b['ordered']) ? 'ol' : 'ul';
+                $lis = implode('', array_map(fn($l) => '<li>' . inline_text_to_html($l) . '</li>', $lines));
+                $out[] = "<{$listTag}>{$lis}</{$listTag}>";
             }
         } elseif ($type === 'image') {
             $src = trim((string)($b['src'] ?? ''));
@@ -346,6 +423,18 @@ function blocks_to_html(array $blocks): string
             } else {
                 $out[] = '<iframe src="' . e($url) . '" loading="lazy"></iframe>';
             }
+        } elseif ($type === 'contact_card') {
+            $hasRichBlocks = true;
+            $cHeading = trim((string)($b['heading'] ?? ''));
+            $cDesc    = trim((string)($b['description'] ?? ''));
+            $cPair    = in_array(($b['pair_order'] ?? 'auto'), ['auto', 'card_left', 'form_left', 'stacked'], true) ? $b['pair_order'] : 'auto';
+            $out[] = '<div class="school-contact-card" data-school-contact-card="1" data-heading="' . e($cHeading) . '" data-description="' . e($cDesc) . '" data-pair-order="' . e($cPair) . '"></div>';
+        } elseif ($type === 'enquiry_form') {
+            $hasRichBlocks = true;
+            $fHeading = trim((string)($b['heading'] ?? 'Send us a message')) ?: 'Send us a message';
+            $fButton  = trim((string)($b['button'] ?? 'Send Message')) ?: 'Send Message';
+            $fPair    = in_array(($b['pair_order'] ?? 'auto'), ['auto', 'card_left', 'form_left', 'stacked'], true) ? $b['pair_order'] : 'auto';
+            $out[] = '<div class="page-enquiry-form" data-page-enquiry-form="1" data-heading="' . e($fHeading) . '" data-button="' . e($fButton) . '" data-pair-order="' . e($fPair) . '"></div>';
         } elseif ($type === 'info_table') {
             $rows = $b['rows'] ?? [];
             $validRows = [];
@@ -385,7 +474,10 @@ function blocks_to_html(array $blocks): string
                 $tag = $rIdx === 0 ? 'th' : 'td';
                 $rowHtml = '<tr>';
                 foreach ($cells as $cell) {
-                    $rowHtml .= "<$tag>" . e(trim((string)$cell)) . "</$tag>";
+                    $cellStr = trim((string)$cell);
+                    $rowHtml .= $tag === 'td'
+                        ? '<td>' . inline_text_to_html($cellStr) . '</td>'
+                        : "<$tag>" . e($cellStr) . "</$tag>";
                 }
                 $rowHtml .= '</tr>';
                 if ($rIdx === 0) {
@@ -419,18 +511,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $isPublished = isset($_POST['is_published']) ? 1 : 0;
 
         $heroImage = trim($_POST['existing_hero'] ?? '');
-        if (!empty($_POST['remove_hero'])) {
-            $heroImage = '';
-        }
         try {
-            if (!empty($_FILES['hero_image']['tmp_name'])) {
-                $heroImage = Uploader::upload($_FILES['hero_image'], 'pages', 'image', 6) ?? $heroImage;
+            if ($title === '') {
+                throw new RuntimeException('Page title is required.');
+            }
+            $allowedTemplates = ['default', 'editorial', 'admission', 'contact', 'career', 'tc', 'gallery'];
+            if (!in_array($template, $allowedTemplates, true)) {
+                $template = 'default';
             }
 
             if ($id > 0) {
-                $oldSlugStmt = $pdo->prepare('SELECT slug FROM pages WHERE id = ?');
-                $oldSlugStmt->execute([$id]);
-                $oldSlug = (string)$oldSlugStmt->fetchColumn();
+                $oldStmt = $pdo->prepare('SELECT slug, template FROM pages WHERE id = ?');
+                $oldStmt->execute([$id]);
+                $oldRow = $oldStmt->fetch() ?: [];
+                $oldSlug = (string)($oldRow['slug'] ?? '');
+                $template = (string)($oldRow['template'] ?? 'default') ?: 'default';
+
+                $dupStmt = $pdo->prepare('SELECT id FROM pages WHERE slug = ? AND id != ? LIMIT 1');
+                $dupStmt->execute([$slug, $id]);
+                if ($dupStmt->fetchColumn()) {
+                    throw new RuntimeException('A page with URL "/' . $slug . '" already exists. Please choose a different slug.');
+                }
 
                 $pdo->prepare('UPDATE pages SET slug=?, title=?, subtitle=?, template=?, hero_image=?, content_html=?, meta_title=?, meta_description=?, is_published=? WHERE id=?')
                     ->execute([$slug, $title, $subtitle, $template, $heroImage, $contentHtml, $metaTitle, $metaDesc, $isPublished, $id]);
@@ -440,8 +541,88 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $newUrl = '/' . ltrim($slug, '/');
                     $pdo->prepare('UPDATE menus SET url = ? WHERE url IN (?, ?)')->execute([$newUrl, $oldClean, '/' . $oldClean]);
                 }
+
+                // Two-way sync: if any uploaded document/PDF was replaced on this page, update documents table & shared pages
+                $replacedRaw = json_decode((string)($_POST['replaced_files_json'] ?? '[]'), true);
+                if (is_array($replacedRaw) && $replacedRaw) {
+                    $extractRel = static function (string $u): string {
+                        if (preg_match('#/public/uploads/([^?\#\s"\'<>]+)#i', $u, $m)) {
+                            return ltrim($m[1], '/');
+                        }
+                        return '';
+                    };
+                    $updDocStmt = $pdo->prepare('UPDATE documents SET file_path = ? WHERE file_path = ?');
+                    $otherPagesStmt = $pdo->prepare("SELECT id, content_html FROM pages WHERE id != ? AND content_html LIKE ? ESCAPE '\\\\'");
+                    $updOtherPageStmt = $pdo->prepare('UPDATE pages SET content_html = ? WHERE id = ?');
+                    $chkDocRef = $pdo->prepare('SELECT id FROM documents WHERE file_path = ? LIMIT 1');
+                    $chkPageRef = $pdo->prepare("SELECT id FROM pages WHERE content_html LIKE ? ESCAPE '\\\\' LIMIT 1");
+                    $escLike = static fn(string $v): string => strtr($v, ['\\' => '\\\\', '%' => '\\%', '_' => '\\_']);
+
+                    foreach ($replacedRaw as $pair) {
+                        $oldRel = $extractRel((string)($pair['old'] ?? ''));
+                        $newRel = $extractRel((string)($pair['new'] ?? ''));
+                        if ($oldRel === '' || $newRel === '' || $oldRel === $newRel) {
+                            continue;
+                        }
+                        $updDocStmt->execute([$newRel, $oldRel]);
+
+                        $oldUrl = upload_url($oldRel);
+                        $newUrl = upload_url($newRel);
+                        $otherPagesStmt->execute([$id, '%' . $escLike($oldRel) . '%']);
+                        foreach ($otherPagesStmt->fetchAll() as $op) {
+                            $opHtml = str_replace([$oldUrl, $oldRel], [$newUrl, $newRel], (string)$op['content_html']);
+                            $updOtherPageStmt->execute([$opHtml, (int)$op['id']]);
+                        }
+
+                        $chkDocRef->execute([$oldRel]);
+                        $chkPageRef->execute(['%' . $escLike($oldRel) . '%']);
+                        if (!$chkDocRef->fetch() && !$chkPageRef->fetch()) {
+                            Uploader::delete($oldRel);
+                        }
+                    }
+                }
+
+                // If an external link (e.g. Google Drive) was replaced with a local PDF, register it in documents table for future two-way sync
+                $newDocsRaw = json_decode((string)($_POST['added_docs_json'] ?? '[]'), true);
+                if (is_array($newDocsRaw) && $newDocsRaw) {
+                    $docTypeMap = [
+                        'mandatory-disclosure'  => 'mandatory_disclosure',
+                        'affiliation-documents' => 'affiliation',
+                        'affiliation-letter'    => 'affiliation',
+                        'prospectus'            => 'prospectus',
+                        'fee-structure'         => 'fee_structure',
+                    ];
+                    $inferredType = $docTypeMap[$slug] ?? 'other';
+                    $acadYear = date('n') >= 4
+                        ? date('Y') . '-' . substr((string)((int)date('Y') + 1), -2)
+                        : ((int)date('Y') - 1) . '-' . substr(date('Y'), -2);
+                    $chkExistsDoc = $pdo->prepare('SELECT id FROM documents WHERE file_path = ? LIMIT 1');
+                    $insDocStmt = $pdo->prepare('INSERT INTO documents (title, doc_type, academic_year, file_path, sort_order, is_active) VALUES (?,?,?,?,0,1)');
+                    foreach ($newDocsRaw as $nd) {
+                        $relPath = $extractRel((string)($nd['url'] ?? ''));
+                        $docTitle = trim((string)($nd['title'] ?? ''));
+                        if ($relPath === '' || $docTitle === '') {
+                            continue;
+                        }
+                        $chkExistsDoc->execute([$relPath]);
+                        if (!$chkExistsDoc->fetch()) {
+                            $insDocStmt->execute([$docTitle, $inferredType, $acadYear, $relPath]);
+                        }
+                    }
+                }
                 flash('admin', 'Page saved.');
             } else {
+                $baseSlug = $slug;
+                $suffix = 2;
+                $chkSlug = $pdo->prepare('SELECT id FROM pages WHERE slug = ? LIMIT 1');
+                while (true) {
+                    $chkSlug->execute([$slug]);
+                    if (!$chkSlug->fetchColumn()) {
+                        break;
+                    }
+                    $slug = $baseSlug . '-' . $suffix++;
+                }
+
                 $pdo->prepare('INSERT INTO pages (slug, title, subtitle, template, hero_image, content_html, meta_title, meta_description, is_published) VALUES (?,?,?,?,?,?,?,?,?)')
                     ->execute([$slug, $title, $subtitle, $template, $heroImage, $contentHtml, $metaTitle, $metaDesc, $isPublished]);
                 $id = (int)$pdo->lastInsertId();
@@ -469,14 +650,98 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 $aboutSettings = [
                     'about_form_enabled'   => isset($_POST['about_form_enabled']) ? '1' : '0',
+                    'about_map_enabled'    => isset($_POST['about_map_enabled']) ? '1' : '0',
+                    'about_map_heading'    => trim((string)($_POST['about_map_heading'] ?? 'Campus location')),
+                    'about_map_link_text'  => trim((string)($_POST['about_map_link_text'] ?? 'Open in Google Maps')),
                     'about_form_heading'   => trim((string)($_POST['about_form_heading'] ?? 'Send us a message')),
                     'about_form_button'    => trim((string)($_POST['about_form_button'] ?? 'Send Message')),
                     'about_form_image'     => $aboutImg,
                     'about_form_image_alt' => trim((string)($_POST['about_form_image_alt'] ?? 'Students walking on campus')),
+                    'about_label_name'     => trim((string)($_POST['about_label_name'] ?? 'First Name *')),
+                    'about_label_email'    => trim((string)($_POST['about_label_email'] ?? 'Email')),
+                    'about_label_phone'    => trim((string)($_POST['about_label_phone'] ?? 'Phone Number *')),
+                    'about_label_subject'  => trim((string)($_POST['about_label_subject'] ?? 'Subject')),
+                    'about_label_message'  => trim((string)($_POST['about_label_message'] ?? 'Your Message *')),
+                    'about_custom_fields'  => sanitize_custom_form_fields(is_array($_POST['about_custom_fields'] ?? null) ? $_POST['about_custom_fields'] : []),
                 ];
                 $sStmt = $pdo->prepare('INSERT INTO site_settings (setting_key, setting_value, setting_group) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
                 foreach ($aboutSettings as $k => $v) {
                     $sStmt->execute([$k, $v, 'about']);
+                }
+            }
+
+            if (!empty($_POST['contact_form_present']) || $template === 'contact') {
+                $contactSettings = [
+                    'contact_info_heading'  => trim((string)($_POST['contact_info_heading'] ?? 'Get in touch')),
+                    'contact_map_enabled'   => isset($_POST['contact_map_enabled']) ? '1' : '0',
+                    'contact_map_link_text' => trim((string)($_POST['contact_map_link_text'] ?? 'Open in Google Maps')),
+                    'contact_form_enabled'  => isset($_POST['contact_form_enabled']) ? '1' : '0',
+                    'contact_form_heading'  => trim((string)($_POST['contact_form_heading'] ?? 'Send us a message')),
+                    'contact_form_button'   => trim((string)($_POST['contact_form_button'] ?? 'Send Message')),
+                    'contact_label_name'    => trim((string)($_POST['contact_label_name'] ?? 'Your name *')),
+                    'contact_label_phone'   => trim((string)($_POST['contact_label_phone'] ?? 'Phone number *')),
+                    'contact_label_email'   => trim((string)($_POST['contact_label_email'] ?? 'Email')),
+                    'contact_label_subject' => trim((string)($_POST['contact_label_subject'] ?? 'Subject')),
+                    'contact_label_message' => trim((string)($_POST['contact_label_message'] ?? 'Message *')),
+                    'contact_custom_fields' => sanitize_custom_form_fields(is_array($_POST['contact_custom_fields'] ?? null) ? $_POST['contact_custom_fields'] : []),
+                ];
+                $sStmt = $pdo->prepare('INSERT INTO site_settings (setting_key, setting_value, setting_group) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
+                foreach ($contactSettings as $k => $v) {
+                    $sStmt->execute([$k, $v, 'contact']);
+                }
+            }
+
+            if (!empty($_POST['career_form_present']) || $template === 'career') {
+                $careerSettings = [
+                    'career_form_enabled'         => isset($_POST['career_form_enabled']) ? '1' : '0',
+                    'career_form_heading'         => trim((string)($_POST['career_form_heading'] ?? 'Apply for a position')),
+                    'career_form_button'          => trim((string)($_POST['career_form_button'] ?? 'Submit Application')),
+                    'career_position_placeholder' => trim((string)($_POST['career_position_placeholder'] ?? 'PRT / TGT / Music Teacher')),
+                    'career_resume_enabled'       => isset($_POST['career_resume_enabled']) ? '1' : '0',
+                    'career_label_name'           => trim((string)($_POST['career_label_name'] ?? 'Full name *')),
+                    'career_label_phone'          => trim((string)($_POST['career_label_phone'] ?? 'Phone number *')),
+                    'career_label_email'          => trim((string)($_POST['career_label_email'] ?? 'Email *')),
+                    'career_label_subject'        => trim((string)($_POST['career_label_subject'] ?? 'Position applied for *')),
+                    'career_label_experience'     => trim((string)($_POST['career_label_experience'] ?? 'Qualification & experience')),
+                    'career_label_attachment'     => trim((string)($_POST['career_label_attachment'] ?? 'Upload resume / CV (PDF/DOC)')),
+                    'career_custom_fields'        => sanitize_custom_form_fields(is_array($_POST['career_custom_fields'] ?? null) ? $_POST['career_custom_fields'] : []),
+                ];
+                $sStmt = $pdo->prepare('INSERT INTO site_settings (setting_key, setting_value, setting_group) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
+                foreach ($careerSettings as $k => $v) {
+                    $sStmt->execute([$k, $v, 'career']);
+                }
+            }
+
+            if (!empty($_POST['admission_form_present']) || $template === 'admission') {
+                $cleanLines = static function (string $raw): string {
+                    $lines = preg_split('/\r\n|\r|\n/', $raw) ?: [];
+                    $lines = array_values(array_filter(array_map('trim', $lines), static fn(string $l): bool => $l !== ''));
+                    return implode("\n", $lines);
+                };
+                $admissionSettings = [
+                    'admission_form_enabled'       => isset($_POST['admission_form_enabled']) ? '1' : '0',
+                    'admission_form_subject'       => trim((string)($_POST['admission_form_subject'] ?? 'Online Admission Enquiry')),
+                    'admission_step1_title'        => trim((string)($_POST['admission_step1_title'] ?? 'Tell us about your child')),
+                    'admission_step2_title'        => trim((string)($_POST['admission_step2_title'] ?? 'Parent contact & transport')),
+                    'admission_step3_title'        => trim((string)($_POST['admission_step3_title'] ?? 'Additional notes & submit')),
+                    'admission_age_groups'         => $cleanLines((string)($_POST['admission_age_groups'] ?? '')),
+                    'admission_transport_zones'    => $cleanLines((string)($_POST['admission_transport_zones'] ?? '')),
+                    'admission_info_note'          => trim((string)($_POST['admission_info_note'] ?? 'Upon submission, our admission office will contact you with campus visit timings and prospectus details.')),
+                    'admission_form_button'        => trim((string)($_POST['admission_form_button'] ?? 'Submit Admission Enquiry')),
+                    'admission_label_student_name' => trim((string)($_POST['admission_label_student_name'] ?? 'Student full name *')),
+                    'admission_label_age_group'    => trim((string)($_POST['admission_label_age_group'] ?? 'Applying for class / age group')),
+                    'admission_label_dob'          => trim((string)($_POST['admission_label_dob'] ?? 'Date of birth')),
+                    'admission_label_prev_school'  => trim((string)($_POST['admission_label_prev_school'] ?? 'Previous school (if any)')),
+                    'admission_label_parent_name'  => trim((string)($_POST['admission_label_parent_name'] ?? 'Parent / guardian name *')),
+                    'admission_label_phone'        => trim((string)($_POST['admission_label_phone'] ?? 'Mobile number *')),
+                    'admission_label_email'        => trim((string)($_POST['admission_label_email'] ?? 'Email address')),
+                    'admission_label_transport'    => trim((string)($_POST['admission_label_transport'] ?? 'Transport zone (Jodhpur)')),
+                    'admission_label_message'      => trim((string)($_POST['admission_label_message'] ?? 'Questions or special notes for our admission team')),
+                    'admission_custom_fields'      => sanitize_custom_form_fields(is_array($_POST['admission_custom_fields'] ?? null) ? $_POST['admission_custom_fields'] : []),
+                ];
+                $sStmt = $pdo->prepare('INSERT INTO site_settings (setting_key, setting_value, setting_group) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
+                foreach ($admissionSettings as $k => $v) {
+                    $sStmt->execute([$k, $v, 'admission']);
                 }
             }
         } catch (Throwable $ex) {
@@ -554,6 +819,7 @@ require_once __DIR__ . '/_layout_top.php';
         <?php if (!empty($p['slug'])): ?>
             <a href="<?= e(url($p['slug'])) ?>" target="_blank" class="text-sm font-medium text-[#A84F1A] hover:underline">View Live Page &nearr;</a>
         <?php endif; ?>
+
     </div>
 
     <form method="POST" enctype="multipart/form-data" id="pageForm" class="space-y-5">
@@ -563,6 +829,8 @@ require_once __DIR__ . '/_layout_top.php';
         <input type="hidden" name="existing_hero" value="<?= e($p['hero_image']) ?>">
         <input type="hidden" name="open_section" id="openSectionInput" value="<?= $openSection ?>">
         <input type="hidden" name="scroll_to_section" id="scrollToSectionInput" value="0">
+        <input type="hidden" name="replaced_files_json" id="replacedFilesJson" value="[]">
+        <input type="hidden" name="added_docs_json" id="addedDocsJson" value="[]">
 
         <!-- Basic Info -->
         <div class="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
@@ -576,34 +844,15 @@ require_once __DIR__ . '/_layout_top.php';
                     <input type="text" name="subtitle" value="<?= e($p['subtitle']) ?>" placeholder="Optional" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
                 </div>
             </div>
-            <div class="pt-3 border-t border-slate-100">
-                <label class="block text-xs font-medium text-slate-600 mb-1.5">Header Hero Image <span class="font-normal text-slate-400">(optional, shown in page header)</span></label>
-                <div class="flex flex-wrap items-center gap-4">
-                    <?php if (!empty($p['hero_image'])): ?>
-                        <div class="flex items-center gap-3">
-                            <img src="<?= e(upload_url($p['hero_image'])) ?>" alt="Current hero image" class="w-24 h-16 object-cover rounded-lg border border-slate-200 bg-slate-50">
-                            <label class="inline-flex items-center gap-1.5 text-xs text-red-600 cursor-pointer">
-                                <input type="checkbox" name="remove_hero" value="1" class="rounded">
-                                <span>Remove image</span>
-                            </label>
-                        </div>
-                    <?php endif; ?>
-                    <div class="flex-1 min-w-[220px]">
-                        <input type="file" name="hero_image" accept="image/*" class="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-slate-200 file:text-xs file:font-medium file:bg-slate-50 file:text-slate-700 hover:file:bg-slate-100">
-                    </div>
-                </div>
-            </div>
         </div>
 
         <?php
         $tplHints = [
             'gallery'    => ['Photo Gallery', 'gallery', 'The photos shown on this page are managed in Photo Gallery.'],
             'tc'         => ['Transfer Certificates', 'tc', 'The TC search and student records on this page are managed in Transfer Certificates.'],
-            'disclosure' => ['Documents & PDFs', 'documents', 'The official PDFs listed on this page are managed in Documents & PDFs.'],
-            'team'       => ['Council & Faculty', 'team', 'The member cards shown on this page are managed in Council & Faculty.'],
-            'contact'    => ['School Settings', 'settings', 'The address, phone numbers, email, and map on this page come from School Settings.'],
-            'admission'  => ['Enquiries', 'enquiries', 'Submitted admission forms appear in Enquiries.'],
-            'career'     => ['Enquiries', 'enquiries', 'Submitted job applications appear in Enquiries.'],
+            'contact'    => ['School Settings', 'settings', 'Address, phone, email, and map come from School Settings. Edit the contact form below.'],
+            'admission'  => ['Admission Enquiries', 'enquiries?type=admission', 'Submitted admission forms appear in Enquiries. Edit the 3-step admission form below.'],
+            'career'     => ['Career Enquiries', 'enquiries?type=career', 'Submitted job applications appear in Enquiries. Edit the career application form below.'],
         ];
         if (isset($tplHints[$p['template']])):
             [$tLabel, $tUrl, $tDesc] = $tplHints[$p['template']];
@@ -614,6 +863,7 @@ require_once __DIR__ . '/_layout_top.php';
             </div>
         <?php endif; ?>
 
+
         <!-- Section-by-Section Accordion Editor -->
         <div class="space-y-4" id="sectionsWrap">
             <div class="flex flex-wrap items-center justify-between gap-2 px-1">
@@ -622,7 +872,7 @@ require_once __DIR__ . '/_layout_top.php';
             </div>
 
             <input type="file" id="blockImageFile" accept="image/*" class="hidden">
-            <input type="file" id="blockMediaFile" accept="video/mp4,video/webm,.pdf" class="hidden">
+            <input type="file" id="blockMediaFile" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png" class="hidden">
 
             <?php
             $bi = 0;
@@ -658,8 +908,10 @@ require_once __DIR__ . '/_layout_top.php';
                                             'list'    => 'Bullet List',
                                             'image'   => 'Photo',
                                             'embed'      => 'Video / PDF',
-                                            'info_table' => 'Info Rows (Table)',
-                                            'table'      => 'Table',
+                                            'info_table'   => 'Info Rows (Table)',
+                                            'contact_card' => 'School Contact Card (Live)',
+                                            'enquiry_form' => 'Enquiry Form',
+                                            'table'        => 'Table',
                                             default   => 'Block',
                                         } ?>
                                     </span>
@@ -696,7 +948,7 @@ require_once __DIR__ . '/_layout_top.php';
                                         </div>
                                         <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
                                             <div class="md:col-span-4 space-y-2">
-                                                <img src="<?= e($b['image_src'] ?? '') ?>" alt="" class="blk-img-preview h-28 w-full object-cover rounded-lg border border-slate-200 bg-white">
+                                                <img src="<?= e($b['image_src'] ?? '') ?>" alt="" class="blk-img-preview aspect-[4/3] w-full object-cover object-top rounded-lg border border-slate-200 bg-white">
                                                 <input type="hidden" name="blocks[<?= $bi ?>][image_src]" value="<?= e($b['image_src'] ?? '') ?>" class="blk-img-src">
                                                 <input type="text" name="blocks[<?= $bi ?>][image_alt]" value="<?= e($b['image_alt'] ?? '') ?>" placeholder="Photo alt / caption" class="w-full px-2.5 py-1 border border-slate-200 rounded text-xs bg-white">
                                                 <button type="button" onclick="uploadForImageBlock(this.closest('.block-card'))" class="px-3 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-800">Replace Photo</button>
@@ -706,7 +958,7 @@ require_once __DIR__ . '/_layout_top.php';
                                                 <input type="text" name="blocks[<?= $bi ?>][heading]" value="<?= e($b['heading'] ?? '') ?>" placeholder="Heading" class="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white font-semibold">
                                                 <textarea name="blocks[<?= $bi ?>][text]" rows="3" placeholder="Description paragraph..." class="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white"><?= e($b['text'] ?? '') ?></textarea>
                                                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                                    <input type="text" name="blocks[<?= $bi ?>][link_text]" value="<?= e($b['link_text'] ?? '') ?>" placeholder="Link Text (e.g. Read more →)" class="px-3 py-1.5 border border-slate-200 rounded-lg text-xs bg-white">
+                                                    <input type="text" name="blocks[<?= $bi ?>][link_text]" value="<?= e($b['link_text'] ?? '') ?>" placeholder="Link Text (e.g. Read more)" class="px-3 py-1.5 border border-slate-200 rounded-lg text-xs bg-white">
                                                     <input type="text" name="blocks[<?= $bi ?>][link_url]" value="<?= e($b['link_url'] ?? '') ?>" placeholder="Link URL (e.g. /admission)" class="px-3 py-1.5 border border-slate-200 rounded-lg text-xs bg-white">
                                                 </div>
                                             </div>
@@ -714,6 +966,7 @@ require_once __DIR__ . '/_layout_top.php';
                                     </div>
                                 <?php elseif ($bType === 'heading'): ?>
                                     <div class="grid grid-cols-1 md:grid-cols-12 gap-2">
+                                        <input type="hidden" name="blocks[<?= $bi ?>][level]" value="<?= e($b['level'] ?? 'h2') ?>">
                                         <input type="text" name="blocks[<?= $bi ?>][text]" value="<?= e($b['text'] ?? '') ?>" placeholder="Section Heading" class="md:col-span-8 px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white font-medium">
                                         <input type="text" name="blocks[<?= $bi ?>][url]" value="<?= e($b['url'] ?? '') ?>" placeholder="Optional link URL" class="md:col-span-4 px-3 py-1.5 border border-slate-200 rounded-lg text-xs bg-white">
                                     </div>
@@ -726,6 +979,7 @@ require_once __DIR__ . '/_layout_top.php';
                                         <input type="text" name="blocks[<?= $bi ?>][url]" value="<?= e($b['url'] ?? '') ?>" placeholder="Link URL" class="md:col-span-7 px-3 py-1.5 border border-slate-200 rounded-lg text-xs bg-white">
                                     </div>
                                 <?php elseif ($bType === 'list'): ?>
+                                    <input type="hidden" name="blocks[<?= $bi ?>][ordered]" value="<?= !empty($b['ordered']) ? '1' : '0' ?>">
                                     <textarea name="blocks[<?= $bi ?>][items]" rows="3" placeholder="One item per line" class="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white"><?= e($b['items'] ?? '') ?></textarea>
                                 <?php elseif ($bType === 'image'): ?>
                                     <div class="flex flex-wrap items-center gap-4">
@@ -742,7 +996,7 @@ require_once __DIR__ . '/_layout_top.php';
                                     <div class="flex flex-wrap items-center gap-2">
                                         <input type="text" name="blocks[<?= $bi ?>][url]" value="<?= e($b['url'] ?? '') ?>" placeholder="YouTube link, MP4 video URL, or PDF URL" class="blk-media-url flex-1 min-w-[220px] px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white">
                                         <button type="button" onclick="uploadForMediaBlock(this.closest('.block-card'))" class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-800 whitespace-nowrap">
-                                            Upload Video / PDF
+                                            Upload PDF / Doc
                                         </button>
                                     </div>
                                 <?php elseif ($bType === 'info_table'): ?>
@@ -759,8 +1013,11 @@ require_once __DIR__ . '/_layout_top.php';
                                                 <div class="info-row grid grid-cols-1 md:grid-cols-12 gap-1.5 items-center bg-white p-1.5 rounded-lg border border-slate-200">
                                                     <input type="text" name="blocks[<?= $bi ?>][rows][<?= $ri ?>][label]" value="<?= e($row['label'] ?? '') ?>" placeholder="Label (e.g. Activities)" class="md:col-span-3 px-2.5 py-1.5 border border-slate-200 rounded text-xs font-medium">
                                                     <input type="text" name="blocks[<?= $bi ?>][rows][<?= $ri ?>][details]" value="<?= e($row['details'] ?? '') ?>" placeholder="Details / items..." class="md:col-span-4 px-2.5 py-1.5 border border-slate-200 rounded text-xs">
-                                                    <input type="text" name="blocks[<?= $bi ?>][rows][<?= $ri ?>][link_text]" value="<?= e($row['link_text'] ?? '') ?>" placeholder="View more →" class="md:col-span-2 px-2.5 py-1.5 border border-slate-200 rounded text-xs">
-                                                    <input type="text" name="blocks[<?= $bi ?>][rows][<?= $ri ?>][link_url]" value="<?= e($row['link_url'] ?? '') ?>" placeholder="/facilities" class="md:col-span-2 px-2.5 py-1.5 border border-slate-200 rounded text-xs">
+                                                    <input type="text" name="blocks[<?= $bi ?>][rows][<?= $ri ?>][link_text]" value="<?= e($row['link_text'] ?? '') ?>" placeholder="View more" class="md:col-span-2 px-2.5 py-1.5 border border-slate-200 rounded text-xs">
+                                                    <div class="md:col-span-2 flex items-center gap-1">
+                                                        <input type="text" name="blocks[<?= $bi ?>][rows][<?= $ri ?>][link_url]" value="<?= e($row['link_url'] ?? '') ?>" placeholder="/facilities or PDF URL" class="min-w-0 flex-1 px-2.5 py-1.5 border border-slate-200 rounded text-xs">
+                                                        <button type="button" onclick="uploadForInfoRow(this)" class="h-7 px-2.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 shrink-0" title="Upload PDF / File">Upload</button>
+                                                    </div>
                                                     <div class="md:col-span-1 flex items-center justify-end gap-1">
                                                         <button type="button" onclick="moveInfoRow(this, -1)" class="px-1.5 py-1 rounded border border-slate-200 text-[11px] text-slate-600 hover:bg-slate-50" title="Move Up">&uarr;</button>
                                                         <button type="button" onclick="moveInfoRow(this, 1)" class="px-1.5 py-1 rounded border border-slate-200 text-[11px] text-slate-600 hover:bg-slate-50" title="Move Down">&darr;</button>
@@ -770,6 +1027,40 @@ require_once __DIR__ . '/_layout_top.php';
                                             <?php endforeach; ?>
                                         </div>
                                         <button type="button" onclick="addInfoTableRow(this.closest('.block-card'))" class="px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700">+ Add Row</button>
+                                    </div>
+                                <?php elseif ($bType === 'contact_card'): ?>
+                                    <div class="space-y-2.5">
+                                        <div class="bg-white border border-slate-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                            <span class="text-slate-600">Shows live <strong>Campus address, Phone, Email, and School hours</strong> from School Settings.</span>
+                                            <a href="settings" target="_blank" class="font-medium text-[#A84F1A] hover:underline whitespace-nowrap">Edit in School Settings &rarr;</a>
+                                        </div>
+                                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                            <input type="text" name="blocks[<?= $bi ?>][heading]" value="<?= e($b['heading'] ?? '') ?>" placeholder="Heading above card (optional, e.g. Send us a message)" class="px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white">
+                                            <select name="blocks[<?= $bi ?>][pair_order]" class="px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white">
+                                                <option value="auto" <?= ($b['pair_order'] ?? 'auto') === 'auto' ? 'selected' : '' ?>>Side-by-side: Auto (by order)</option>
+                                                <option value="card_left" <?= ($b['pair_order'] ?? '') === 'card_left' ? 'selected' : '' ?>>Contact Card Left / Form Right</option>
+                                                <option value="form_left" <?= ($b['pair_order'] ?? '') === 'form_left' ? 'selected' : '' ?>>Form Left / Contact Card Right</option>
+                                                <option value="stacked" <?= ($b['pair_order'] ?? '') === 'stacked' ? 'selected' : '' ?>>Full Width (Stacked)</option>
+                                            </select>
+                                            <textarea name="blocks[<?= $bi ?>][description]" rows="2" placeholder="Short description above card (optional)" class="sm:col-span-2 px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white"><?= e($b['description'] ?? '') ?></textarea>
+                                        </div>
+                                    </div>
+                                <?php elseif ($bType === 'enquiry_form'): ?>
+                                    <div class="space-y-3">
+                                        <div class="bg-white border border-slate-200 rounded-lg px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                            <span class="text-slate-600">Renders an interactive enquiry form (Name, Phone, Email, Subject, Message). Submissions go to Enquiries.</span>
+                                            <a href="enquiries" target="_blank" class="font-medium text-[#A84F1A] hover:underline whitespace-nowrap">Open Enquiries &rarr;</a>
+                                        </div>
+                                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                            <input type="text" name="blocks[<?= $bi ?>][heading]" value="<?= e($b['heading'] ?? 'Send us a message') ?>" placeholder="Form Heading (e.g. Send us a message)" class="px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white">
+                                            <input type="text" name="blocks[<?= $bi ?>][button]" value="<?= e($b['button'] ?? 'Send Message') ?>" placeholder="Submit Button Text (e.g. Send Message)" class="px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white">
+                                            <select name="blocks[<?= $bi ?>][pair_order]" class="px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white">
+                                                <option value="auto" <?= ($b['pair_order'] ?? 'auto') === 'auto' ? 'selected' : '' ?>>Side-by-side: Auto (by order)</option>
+                                                <option value="card_left" <?= ($b['pair_order'] ?? '') === 'card_left' ? 'selected' : '' ?>>Contact Card Left / Form Right</option>
+                                                <option value="form_left" <?= ($b['pair_order'] ?? '') === 'form_left' ? 'selected' : '' ?>>Form Left / Contact Card Right</option>
+                                                <option value="stacked" <?= ($b['pair_order'] ?? '') === 'stacked' ? 'selected' : '' ?>>Full Width (Stacked)</option>
+                                            </select>
+                                        </div>
                                     </div>
                                 <?php elseif ($bType === 'table'): ?>
                                     <div class="space-y-2">
@@ -783,6 +1074,9 @@ require_once __DIR__ . '/_layout_top.php';
                                                                    class="px-2.5 py-1 border border-slate-200 rounded text-xs <?= $ri === 0 ? 'bg-slate-100 font-semibold' : 'bg-white' ?>">
                                                         <?php endforeach; ?>
                                                     </div>
+                                                    <?php if ($ri > 0): ?>
+                                                        <button type="button" onclick="uploadForTableRow(this)" class="tbl-upload-btn h-7 px-2.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 flex-shrink-0" title="Upload PDF into link cell">Upload PDF</button>
+                                                    <?php endif; ?>
                                                     <button type="button" onclick="removeTableRow(this)" class="px-2 py-1 rounded border border-red-200 bg-white text-xs text-red-600 hover:bg-red-50 flex-shrink-0" title="Remove Row">&times;</button>
                                                 </div>
                                             <?php endforeach; ?>
@@ -794,6 +1088,7 @@ require_once __DIR__ . '/_layout_top.php';
                                         </div>
                                     </div>
                                 <?php endif; ?>
+
                             </div>
                         <?php
                             $bi++;
@@ -814,6 +1109,8 @@ require_once __DIR__ . '/_layout_top.php';
                                 <button type="button" onclick="addBlockToSection(this.closest('.section-card').querySelector('.section-items'), 'info_table')" class="px-2.5 py-1 rounded-md bg-[#FAF8F3] border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-700">+ Info Table</button>
                                 <button type="button" onclick="addBlockToSection(this.closest('.section-card').querySelector('.section-items'), 'table')" class="px-2.5 py-1 rounded-md bg-[#FAF8F3] border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-700">+ Table</button>
                                 <button type="button" onclick="addBlockToSection(this.closest('.section-card').querySelector('.section-items'), 'split_card')" class="px-2.5 py-1 rounded-md bg-[#FAF8F3] border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-700">+ Photo + Text Card</button>
+                                <button type="button" onclick="addBlockToSection(this.closest('.section-card').querySelector('.section-items'), 'contact_card')" class="px-2.5 py-1 rounded-md bg-[#FAF8F3] border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-700">+ School Contact Card</button>
+                                <button type="button" onclick="addBlockToSection(this.closest('.section-card').querySelector('.section-items'), 'enquiry_form')" class="px-2.5 py-1 rounded-md bg-[#FAF8F3] border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-700">+ Enquiry Form</button>
                             </div>
                             <div class="flex items-center gap-3">
                                 <button type="button" onclick="deleteSection(this)" class="text-xs text-red-600 hover:underline">Delete Section</button>
@@ -839,6 +1136,11 @@ require_once __DIR__ . '/_layout_top.php';
             $aboutFormButton  = setting('about_form_button', 'Send Message');
             $aboutFormImg     = setting('about_form_image', 'gallery/gk/gk-03.webp');
             $aboutFormImgAlt  = setting('about_form_image_alt', 'Students walking on campus');
+            $aboutLblName     = setting('about_label_name', 'First Name *');
+            $aboutLblEmail    = setting('about_label_email', 'Email');
+            $aboutLblPhone    = setting('about_label_phone', 'Phone Number *');
+            $aboutLblSubject  = setting('about_label_subject', 'Subject');
+            $aboutLblMessage  = setting('about_label_message', 'Your Message *');
             $aboutFormImgSrc  = ($aboutFormImg !== '' && (str_starts_with($aboutFormImg, '/') || str_starts_with($aboutFormImg, 'http://') || str_starts_with($aboutFormImg, 'https://')))
                 ? $aboutFormImg
                 : upload_url($aboutFormImg);
@@ -890,6 +1192,360 @@ require_once __DIR__ . '/_layout_top.php';
                             <input type="file" name="about_form_image_file" accept="image/*" class="w-full text-xs text-slate-600">
                         </div>
                     </div>
+
+                    <div class="pt-4 border-t border-slate-100">
+                        <div class="text-xs font-medium text-slate-700 mb-3">Form Field Labels</div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Name Field</label>
+                                <input type="text" name="about_label_name" value="<?= e($aboutLblName) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Email Field</label>
+                                <input type="text" name="about_label_email" value="<?= e($aboutLblEmail) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Phone Field</label>
+                                <input type="text" name="about_label_phone" value="<?= e($aboutLblPhone) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Subject Field</label>
+                                <input type="text" name="about_label_subject" value="<?= e($aboutLblSubject) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                            </div>
+                            <div class="min-w-0 sm:col-span-2">
+                                <label class="block text-xs text-slate-500 mb-1">Message Field</label>
+                                <input type="text" name="about_label_message" value="<?= e($aboutLblMessage) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                            </div>
+                        </div>
+                    </div>
+
+                    <?php render_admin_custom_fields_builder('about_custom_fields', 'about_custom_fields', false); ?>
+
+                    <div class="pt-4 border-t border-slate-100 space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <label class="inline-flex items-center gap-2 text-sm font-medium text-slate-800 cursor-pointer">
+                                <input type="checkbox" name="about_map_enabled" <?= setting('about_map_enabled', '1') === '1' ? 'checked' : '' ?> class="rounded">
+                                <span>Show Campus Location Map on About page</span>
+                            </label>
+                            <a href="settings" target="_blank" class="text-xs font-medium text-[#A84F1A] hover:underline">Default Map in School Settings &rarr;</a>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label class="block text-xs text-slate-500 mb-1">Map Heading</label>
+                                <input type="text" name="about_map_heading" value="<?= e(setting('about_map_heading', 'Campus location')) ?>" placeholder="Campus location" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                            </div>
+                            <div>
+                                <label class="block text-xs text-slate-500 mb-1">Google Maps Link Label</label>
+                                <input type="text" name="about_map_link_text" value="<?= e(setting('about_map_link_text', 'Open in Google Maps')) ?>" placeholder="Open in Google Maps" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </details>
+        <?php endif; ?>
+
+
+        <?php if ($p['template'] === 'contact'):
+            $cInfoHeading   = setting('contact_info_heading', 'Get in touch');
+            $cMapLinkText   = setting('contact_map_link_text', 'Open in Google Maps');
+            $cFormEnabled   = setting('contact_form_enabled', '1') === '1';
+            $cFormHeading   = setting('contact_form_heading', 'Send us a message');
+            $cFormButton    = setting('contact_form_button', 'Send Message');
+            $cLabelName     = setting('contact_label_name', 'Your name *');
+            $cLabelPhone    = setting('contact_label_phone', 'Phone number *');
+            $cLabelEmail    = setting('contact_label_email', 'Email');
+            $cLabelSubject  = setting('contact_label_subject', 'Subject');
+            $cLabelMessage  = setting('contact_label_message', 'Message *');
+        ?>
+            <input type="hidden" name="contact_form_present" value="1">
+            <details open class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+                <summary class="px-4 sm:px-6 py-4 cursor-pointer flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50 select-none">
+                    <div class="font-semibold text-slate-900 min-w-0">Contact Details Card &amp; Enquiry Form</div>
+                    <div class="flex items-center gap-3 flex-shrink-0 text-xs">
+                        <span class="px-2.5 py-0.5 rounded-full font-medium bg-[#FAF8F3] text-[#A84F1A] border border-slate-200">Contact Form Controls</span>
+                        <span class="text-slate-400">Edit &darr;</span>
+                    </div>
+                </summary>
+                <div class="p-4 sm:p-6 border-t border-slate-200 space-y-5">
+                    <div class="bg-[#FAF8F3] border border-slate-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span class="text-slate-600">Messages submitted here appear in Enquiries. Address, phone, email, and map are in School Settings.</span>
+                        <a href="enquiries?type=contact" class="font-medium text-[#A84F1A] hover:underline whitespace-nowrap">Open Contact Enquiries &rarr;</a>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-6">
+                        <label class="inline-flex items-start sm:items-center gap-2 text-sm font-medium text-slate-800 cursor-pointer">
+                            <input type="checkbox" name="contact_form_enabled" <?= $cFormEnabled ? 'checked' : '' ?> class="mt-0.5 sm:mt-0 rounded">
+                            <span>Show enquiry form on Contact page</span>
+                        </label>
+                        <label class="inline-flex items-start sm:items-center gap-2 text-sm font-medium text-slate-800 cursor-pointer">
+                            <input type="checkbox" name="contact_map_enabled" <?= setting('contact_map_enabled', '1') === '1' ? 'checked' : '' ?> class="mt-0.5 sm:mt-0 rounded">
+                            <span>Show Campus Location Map on Contact page</span>
+                        </label>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="min-w-0">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Details Card Heading</label>
+                            <input type="text" name="contact_info_heading" value="<?= e($cInfoHeading) ?>" placeholder="Get in touch" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                        </div>
+                        <div class="min-w-0">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Google Maps Link Label</label>
+                            <input type="text" name="contact_map_link_text" value="<?= e($cMapLinkText) ?>" placeholder="Open in Google Maps" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                        </div>
+                        <div class="min-w-0">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Form Heading</label>
+                            <input type="text" name="contact_form_heading" value="<?= e($cFormHeading) ?>" placeholder="Send us a message" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                        </div>
+                        <div class="min-w-0">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Submit Button Text</label>
+                            <input type="text" name="contact_form_button" value="<?= e($cFormButton) ?>" placeholder="Send Message" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                        </div>
+                    </div>
+
+                    <div class="pt-4 border-t border-slate-100">
+                        <div class="text-xs font-medium text-slate-700 mb-3">Form Field Labels</div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Name Field</label>
+                                <input type="text" name="contact_label_name" value="<?= e($cLabelName) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Phone Field</label>
+                                <input type="text" name="contact_label_phone" value="<?= e($cLabelPhone) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Email Field</label>
+                                <input type="text" name="contact_label_email" value="<?= e($cLabelEmail) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Subject Field</label>
+                                <input type="text" name="contact_label_subject" value="<?= e($cLabelSubject) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0 sm:col-span-2">
+                                <label class="block text-xs text-slate-500 mb-1">Message Field</label>
+                                <input type="text" name="contact_label_message" value="<?= e($cLabelMessage) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                        </div>
+                    </div>
+
+                    <?php render_admin_custom_fields_builder('contact_custom_fields', 'contact_custom_fields', false); ?>
+                </div>
+            </details>
+        <?php endif; ?>
+
+        <?php if ($p['template'] === 'career'):
+            $carFormEnabled    = setting('career_form_enabled', '1') === '1';
+            $carFormHeading    = setting('career_form_heading', 'Apply for a position');
+            $carFormButton     = setting('career_form_button', 'Submit Application');
+            $carPosPlaceholder = setting('career_position_placeholder', 'PRT / TGT / Music Teacher');
+            $carResumeEnabled  = setting('career_resume_enabled', '1') === '1';
+            $carLabelName      = setting('career_label_name', 'Full name *');
+            $carLabelPhone     = setting('career_label_phone', 'Phone number *');
+            $carLabelEmail     = setting('career_label_email', 'Email *');
+            $carLabelSubject   = setting('career_label_subject', 'Position applied for *');
+            $carLabelExp       = setting('career_label_experience', 'Qualification & experience');
+            $carLabelAttach    = setting('career_label_attachment', 'Upload resume / CV (PDF/DOC)');
+        ?>
+            <input type="hidden" name="career_form_present" value="1">
+            <details open class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+                <summary class="px-4 sm:px-6 py-4 cursor-pointer flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50 select-none">
+                    <div class="font-semibold text-slate-900 min-w-0">Career Application Form</div>
+                    <div class="flex items-center gap-3 flex-shrink-0 text-xs">
+                        <span class="px-2.5 py-0.5 rounded-full font-medium bg-[#FAF8F3] text-[#A84F1A] border border-slate-200">Career Form Controls</span>
+                        <span class="text-slate-400">Edit &darr;</span>
+                    </div>
+                </summary>
+                <div class="p-4 sm:p-6 border-t border-slate-200 space-y-5">
+                    <div class="bg-[#FAF8F3] border border-slate-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span class="text-slate-600">Job applications and uploaded resumes appear in Enquiries.</span>
+                        <a href="enquiries?type=career" class="font-medium text-[#A84F1A] hover:underline whitespace-nowrap">Open Career Enquiries &rarr;</a>
+                    </div>
+
+                    <div class="flex flex-col sm:flex-row sm:flex-wrap gap-3 sm:gap-6">
+                        <label class="inline-flex items-start sm:items-center gap-2 text-sm font-medium text-slate-800 cursor-pointer">
+                            <input type="checkbox" name="career_form_enabled" <?= $carFormEnabled ? 'checked' : '' ?> class="mt-0.5 sm:mt-0 rounded">
+                            <span>Show application form on Career page</span>
+                        </label>
+                        <label class="inline-flex items-start sm:items-center gap-2 text-sm font-medium text-slate-800 cursor-pointer">
+                            <input type="checkbox" name="career_resume_enabled" <?= $carResumeEnabled ? 'checked' : '' ?> class="mt-0.5 sm:mt-0 rounded">
+                            <span>Allow resume / CV file upload</span>
+                        </label>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div class="min-w-0">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Form Heading</label>
+                            <input type="text" name="career_form_heading" value="<?= e($carFormHeading) ?>" placeholder="Apply for a position" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                        </div>
+                        <div class="min-w-0">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Submit Button Text</label>
+                            <input type="text" name="career_form_button" value="<?= e($carFormButton) ?>" placeholder="Submit Application" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                        </div>
+                        <div class="min-w-0">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Position Placeholder</label>
+                            <input type="text" name="career_position_placeholder" value="<?= e($carPosPlaceholder) ?>" placeholder="PRT / TGT / Music Teacher" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                        </div>
+                    </div>
+
+                    <div class="pt-4 border-t border-slate-100">
+                        <div class="text-xs font-medium text-slate-700 mb-3">Form Field Labels</div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Name Field</label>
+                                <input type="text" name="career_label_name" value="<?= e($carLabelName) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Phone Field</label>
+                                <input type="text" name="career_label_phone" value="<?= e($carLabelPhone) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Email Field</label>
+                                <input type="text" name="career_label_email" value="<?= e($carLabelEmail) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Position Field</label>
+                                <input type="text" name="career_label_subject" value="<?= e($carLabelSubject) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Experience Field</label>
+                                <input type="text" name="career_label_experience" value="<?= e($carLabelExp) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Resume Upload Label</label>
+                                <input type="text" name="career_label_attachment" value="<?= e($carLabelAttach) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                        </div>
+                    </div>
+
+                    <?php render_admin_custom_fields_builder('career_custom_fields', 'career_custom_fields', false); ?>
+                </div>
+            </details>
+        <?php endif; ?>
+
+        <?php if ($p['template'] === 'admission'):
+            $admFormEnabled  = setting('admission_form_enabled', '1') === '1';
+            $admFormSubject  = setting('admission_form_subject', 'Online Admission Enquiry');
+            $admStep1Title   = setting('admission_step1_title', 'Tell us about your child');
+            $admStep2Title   = setting('admission_step2_title', 'Parent contact & transport');
+            $admStep3Title   = setting('admission_step3_title', 'Additional notes & submit');
+            $admAgeGroups    = setting('admission_age_groups', "3 to 5 Years (Nursery - KG)\n5 to 7 Years (Prep - Class II)\n7 to 13 Years (Class III - VIII)\n13 to 18 Years (Class IX - XII)");
+            $admTransport    = setting('admission_transport_zones', "Self / Parent Drop\nChokha Bypass / Pratap Nagar\nSardarpura / Shastri Nagar\nPaota / Ratanada\nOther Jodhpur Route");
+            $admInfoNote     = setting('admission_info_note', 'Upon submission, our admission office will contact you with campus visit timings and prospectus details.');
+            $admFormButton   = setting('admission_form_button', 'Submit Admission Enquiry');
+            $admLblStudent   = setting('admission_label_student_name', 'Student full name *');
+            $admLblAge       = setting('admission_label_age_group', 'Applying for class / age group');
+            $admLblDob       = setting('admission_label_dob', 'Date of birth');
+            $admLblPrev      = setting('admission_label_prev_school', 'Previous school (if any)');
+            $admLblParent    = setting('admission_label_parent_name', 'Parent / guardian name *');
+            $admLblPhone     = setting('admission_label_phone', 'Mobile number *');
+            $admLblEmail     = setting('admission_label_email', 'Email address');
+            $admLblTransport = setting('admission_label_transport', 'Transport zone (Jodhpur)');
+            $admLblMessage   = setting('admission_label_message', 'Questions or special notes for our admission team');
+        ?>
+            <input type="hidden" name="admission_form_present" value="1">
+            <details open class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+                <summary class="px-4 sm:px-6 py-4 cursor-pointer flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50 select-none">
+                    <div class="font-semibold text-slate-900 min-w-0">Admission Enquiry Form (3-Step Wizard)</div>
+                    <div class="flex items-center gap-3 flex-shrink-0 text-xs">
+                        <span class="px-2.5 py-0.5 rounded-full font-medium bg-[#FAF8F3] text-[#A84F1A] border border-slate-200">Admission Form Controls</span>
+                        <span class="text-slate-400">Edit &darr;</span>
+                    </div>
+                </summary>
+                <div class="p-4 sm:p-6 border-t border-slate-200 space-y-5">
+                    <div class="bg-[#FAF8F3] border border-slate-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span class="text-slate-600">Submitted admission forms appear in Enquiries.</span>
+                        <a href="enquiries?type=admission" class="font-medium text-[#A84F1A] hover:underline whitespace-nowrap">Open Admission Enquiries &rarr;</a>
+                    </div>
+
+                    <label class="inline-flex items-start sm:items-center gap-2 text-sm font-medium text-slate-800 cursor-pointer">
+                        <input type="checkbox" name="admission_form_enabled" <?= $admFormEnabled ? 'checked' : '' ?> class="mt-0.5 sm:mt-0 rounded">
+                        <span>Show online admission enquiry form on Admission page</span>
+                    </label>
+
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div class="min-w-0">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Step 1 Heading</label>
+                            <input type="text" name="admission_step1_title" value="<?= e($admStep1Title) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                        </div>
+                        <div class="min-w-0">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Step 2 Heading</label>
+                            <input type="text" name="admission_step2_title" value="<?= e($admStep2Title) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                        </div>
+                        <div class="min-w-0">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Step 3 Heading</label>
+                            <input type="text" name="admission_step3_title" value="<?= e($admStep3Title) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="min-w-0">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Class / Age Group Options (one per line)</label>
+                            <textarea name="admission_age_groups" rows="4" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]"><?= e($admAgeGroups) ?></textarea>
+                        </div>
+                        <div class="min-w-0">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Transport Zone Options (one per line)</label>
+                            <textarea name="admission_transport_zones" rows="4" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]"><?= e($admTransport) ?></textarea>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="min-w-0">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Submit Button Text</label>
+                            <input type="text" name="admission_form_button" value="<?= e($admFormButton) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                        </div>
+                        <div class="min-w-0">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Enquiry Inbox Subject</label>
+                            <input type="text" name="admission_form_subject" value="<?= e($admFormSubject) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                        </div>
+                        <div class="min-w-0 md:col-span-2">
+                            <label class="block text-xs font-medium text-slate-600 mb-1">Step 3 Information Note</label>
+                            <input type="text" name="admission_info_note" value="<?= e($admInfoNote) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                        </div>
+                    </div>
+
+                    <div class="pt-4 border-t border-slate-100">
+                        <div class="text-xs font-medium text-slate-700 mb-3">Form Field Labels</div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Student Name</label>
+                                <input type="text" name="admission_label_student_name" value="<?= e($admLblStudent) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Class / Age Group</label>
+                                <input type="text" name="admission_label_age_group" value="<?= e($admLblAge) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Date of Birth</label>
+                                <input type="text" name="admission_label_dob" value="<?= e($admLblDob) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Previous School</label>
+                                <input type="text" name="admission_label_prev_school" value="<?= e($admLblPrev) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Parent / Guardian Name</label>
+                                <input type="text" name="admission_label_parent_name" value="<?= e($admLblParent) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Mobile Number</label>
+                                <input type="text" name="admission_label_phone" value="<?= e($admLblPhone) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Email Address</label>
+                                <input type="text" name="admission_label_email" value="<?= e($admLblEmail) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Transport Zone</label>
+                                <input type="text" name="admission_label_transport" value="<?= e($admLblTransport) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Notes / Message</label>
+                                <input type="text" name="admission_label_message" value="<?= e($admLblMessage) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                            </div>
+                        </div>
+                    </div>
+
+                    <?php render_admin_custom_fields_builder('admission_custom_fields', 'admission_custom_fields', true); ?>
                 </div>
             </details>
         <?php endif; ?>
@@ -914,6 +1570,7 @@ require_once __DIR__ . '/_layout_top.php';
                             Add to Navbar Menu
                         </label>
                     <?php endif; ?>
+
                 </div>
                 <button type="submit" class="bg-[#162B4D] hover:bg-[#10203A] text-white text-sm font-medium px-6 h-10 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#162B4D]/30">
                     Save Page
@@ -942,21 +1599,31 @@ require_once __DIR__ . '/_layout_top.php';
                 </div>
             <?php endif; ?>
 
+
             <details class="pt-3 border-t border-stone-100">
-                <summary class="text-xs font-medium text-stone-500 cursor-pointer select-none">Advanced Settings (URL, Layout Template &amp; SEO)</summary>
+                <summary class="text-xs font-medium text-stone-500 cursor-pointer select-none">Advanced Settings (URL &amp; SEO)</summary>
+                <input type="hidden" name="template" value="<?= e($p['template'] ?: 'default') ?>">
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
                     <div>
                         <label class="block text-xs font-medium text-stone-600 mb-1">Web Address (Slug)</label>
                         <input type="text" name="slug" value="<?= e($p['slug']) ?>" placeholder="auto-generated-from-title" class="w-full h-9 px-3 border border-stone-200 rounded-lg text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
                     </div>
+                    <?php /* Page Template selector hidden as requested
                     <div>
                         <label class="block text-xs font-medium text-stone-600 mb-1">Page Template</label>
-                        <select name="template" class="w-full h-9 px-3 border border-stone-200 rounded-lg text-sm text-stone-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
-                            <?php foreach (['default', 'editorial', 'philosophy', 'admission', 'contact', 'career', 'tc', 'gallery', 'disclosure', 'team'] as $tpl): ?>
-                                <option value="<?= e($tpl) ?>" <?= $p['template'] === $tpl ? 'selected' : '' ?>><?= ucfirst($tpl) ?></option>
-                            <?php endforeach; ?>
-                        </select>
+                        <?php if ((int)$p['id'] > 0): ?>
+                            <input type="hidden" name="template" value="<?= e($p['template'] ?: 'default') ?>">
+                            <input type="text" value="<?= e(ucfirst($p['template'] ?: 'default')) ?> (Locked)" disabled class="w-full h-9 px-3 border border-stone-200 rounded-lg text-sm text-stone-500 bg-stone-50 cursor-not-allowed">
+                        <?php else: ?>
+                            <select name="template" class="w-full h-9 px-3 border border-stone-200 rounded-lg text-sm text-stone-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
+                                <?php foreach (['default', 'editorial', 'admission', 'contact', 'career', 'tc', 'gallery'] as $tpl): ?>
+                                    <option value="<?= e($tpl) ?>" <?= $p['template'] === $tpl ? 'selected' : '' ?>><?= ucfirst($tpl) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        <?php endif; ?>
+
                     </div>
+                    */ ?>
                     <div>
                         <label class="block text-xs font-medium text-stone-600 mb-1">SEO Title</label>
                         <input type="text" name="meta_title" value="<?= e($p['meta_title']) ?>" class="w-full h-9 px-3 border border-stone-200 rounded-lg text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#162B4D]/20 focus:border-[#162B4D]">
@@ -1056,7 +1723,7 @@ require_once __DIR__ . '/_layout_top.php';
                         </div>
                         <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
                             <div class="md:col-span-4 space-y-2">
-                                <img src="" alt="" class="blk-img-preview h-28 w-full object-cover rounded-lg border border-slate-200 bg-white">
+                                <img src="" alt="" class="blk-img-preview aspect-[4/3] w-full object-cover object-top rounded-lg border border-slate-200 bg-white">
                                 <input type="hidden" name="blocks[${i}][image_src]" value="" class="blk-img-src">
                                 <input type="text" name="blocks[${i}][image_alt]" placeholder="Photo alt / caption" class="w-full px-2.5 py-1 border border-slate-200 rounded text-xs bg-white">
                                 <button type="button" onclick="uploadForImageBlock(this.closest('.block-card'))" class="px-3 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-800">Upload Photo</button>
@@ -1066,10 +1733,46 @@ require_once __DIR__ . '/_layout_top.php';
                                 <input type="text" name="blocks[${i}][heading]" placeholder="Heading" class="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white font-semibold">
                                 <textarea name="blocks[${i}][text]" rows="3" placeholder="Description paragraph..." class="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white"></textarea>
                                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                    <input type="text" name="blocks[${i}][link_text]" placeholder="Link Text (e.g. Read more →)" class="px-3 py-1.5 border border-slate-200 rounded-lg text-xs bg-white">
+                                    <input type="text" name="blocks[${i}][link_text]" placeholder="Link Text (e.g. Read more)" class="px-3 py-1.5 border border-slate-200 rounded-lg text-xs bg-white">
                                     <input type="text" name="blocks[${i}][link_url]" placeholder="Link URL (e.g. /admission)" class="px-3 py-1.5 border border-slate-200 rounded-lg text-xs bg-white">
                                 </div>
                             </div>
+                        </div>
+                    </div>`;
+            } else if (type === 'contact_card') {
+                card.innerHTML = `<input type="hidden" name="blocks[${i}][type]" value="contact_card">` + makeBlockHeader('School Contact Card (Live)') +
+                    `<div class="space-y-2.5">
+                        <div class="bg-white border border-slate-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span class="text-slate-600">Shows live <strong>Campus address, Phone, Email, and School hours</strong> from School Settings.</span>
+                            <a href="settings" target="_blank" class="font-medium text-[#A84F1A] hover:underline whitespace-nowrap">Edit in School Settings &rarr;</a>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input type="text" name="blocks[${i}][heading]" value="" placeholder="Heading above card (optional, e.g. Send us a message)" class="px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white">
+                            <select name="blocks[${i}][pair_order]" class="px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white">
+                                <option value="auto">Side-by-side: Auto (by order)</option>
+                                <option value="card_left">Contact Card Left / Form Right</option>
+                                <option value="form_left">Form Left / Contact Card Right</option>
+                                <option value="stacked">Full Width (Stacked)</option>
+                            </select>
+                            <textarea name="blocks[${i}][description]" rows="2" placeholder="Short description above card (optional)" class="sm:col-span-2 px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white"></textarea>
+                        </div>
+                    </div>`;
+            } else if (type === 'enquiry_form') {
+                card.innerHTML = `<input type="hidden" name="blocks[${i}][type]" value="enquiry_form">` + makeBlockHeader('Enquiry Form') +
+                    `<div class="space-y-3">
+                        <div class="bg-white border border-slate-200 rounded-lg px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span class="text-slate-600">Renders an interactive enquiry form (Name, Phone, Email, Subject, Message). Submissions go to Enquiries.</span>
+                            <a href="enquiries" target="_blank" class="font-medium text-[#A84F1A] hover:underline whitespace-nowrap">Open Enquiries &rarr;</a>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <input type="text" name="blocks[${i}][heading]" value="Send us a message" placeholder="Form Heading (e.g. Send us a message)" class="px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white">
+                            <input type="text" name="blocks[${i}][button]" value="Send Message" placeholder="Submit Button Text (e.g. Send Message)" class="px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white">
+                            <select name="blocks[${i}][pair_order]" class="px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white">
+                                <option value="auto">Side-by-side: Auto (by order)</option>
+                                <option value="card_left">Contact Card Left / Form Right</option>
+                                <option value="form_left">Form Left / Contact Card Right</option>
+                                <option value="stacked">Full Width (Stacked)</option>
+                            </select>
                         </div>
                     </div>`;
             } else if (type === 'heading') {
@@ -1095,7 +1798,7 @@ require_once __DIR__ . '/_layout_top.php';
                 card.innerHTML = `<input type="hidden" name="blocks[${i}][type]" value="embed">` + makeBlockHeader('Video / PDF') +
                     `<div class="flex flex-wrap items-center gap-2">
                         <input type="text" name="blocks[${i}][url]" placeholder="YouTube link, MP4 video URL, or PDF URL" class="blk-media-url flex-1 min-w-[220px] px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white">
-                        <button type="button" onclick="uploadForMediaBlock(this.closest('.block-card'))" class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-800 whitespace-nowrap">Upload Video / PDF</button>
+                        <button type="button" onclick="uploadForMediaBlock(this.closest('.block-card'))" class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-800 whitespace-nowrap">Upload PDF / Doc</button>
                     </div>`;
             } else if (type === 'info_table') {
                 card.innerHTML = `<input type="hidden" name="blocks[${i}][type]" value="info_table">` + makeBlockHeader('Info Rows (Table)') +
@@ -1161,8 +1864,11 @@ require_once __DIR__ . '/_layout_top.php';
             row.innerHTML = `
                 <input type="text" name="blocks[${bi}][rows][${ri}][label]" placeholder="Label (e.g. Activities)" class="md:col-span-3 px-2.5 py-1.5 border border-slate-200 rounded text-xs font-medium">
                 <input type="text" name="blocks[${bi}][rows][${ri}][details]" placeholder="Details / items..." class="md:col-span-4 px-2.5 py-1.5 border border-slate-200 rounded text-xs">
-                <input type="text" name="blocks[${bi}][rows][${ri}][link_text]" placeholder="View more →" class="md:col-span-2 px-2.5 py-1.5 border border-slate-200 rounded text-xs">
-                <input type="text" name="blocks[${bi}][rows][${ri}][link_url]" placeholder="/facilities" class="md:col-span-2 px-2.5 py-1.5 border border-slate-200 rounded text-xs">
+                <input type="text" name="blocks[${bi}][rows][${ri}][link_text]" placeholder="View more" class="md:col-span-2 px-2.5 py-1.5 border border-slate-200 rounded text-xs">
+                <div class="md:col-span-2 flex items-center gap-1">
+                    <input type="text" name="blocks[${bi}][rows][${ri}][link_url]" placeholder="/facilities or PDF URL" class="min-w-0 flex-1 px-2.5 py-1.5 border border-slate-200 rounded text-xs">
+                    <button type="button" onclick="uploadForInfoRow(this)" class="h-7 px-2.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 shrink-0" title="Upload PDF / File">Upload</button>
+                </div>
                 <div class="md:col-span-1 flex items-center justify-end gap-1">
                     <button type="button" onclick="moveInfoRow(this, -1)" class="px-1.5 py-1 rounded border border-slate-200 text-[11px] text-slate-600 hover:bg-slate-50" title="Move Up">&uarr;</button>
                     <button type="button" onclick="moveInfoRow(this, 1)" class="px-1.5 py-1 rounded border border-slate-200 text-[11px] text-slate-600 hover:bg-slate-50" title="Move Down">&darr;</button>
@@ -1200,6 +1906,8 @@ require_once __DIR__ . '/_layout_top.php';
                 const inputs = wrap.querySelectorAll('.tbl-row input');
                 const grid = wrap.querySelector('.tbl-row');
                 grid.style.gridTemplateColumns = `repeat(${Math.max(1, inputs.length)}, minmax(110px, 1fr))`;
+                const upBtn = wrap.querySelector('.tbl-upload-btn');
+                if (upBtn) upBtn.classList.toggle('hidden', ri === 0);
                 inputs.forEach((inp, ci) => {
                     inp.name = `blocks[${bi}][rows][${ri}][${ci}]`;
                     inp.placeholder = ri === 0 ? 'Header' : 'Cell';
@@ -1220,7 +1928,10 @@ require_once __DIR__ . '/_layout_top.php';
             for (let c = 0; c < colCount; c++) {
                 inputsHtml += `<input type="text" value="" class="px-2.5 py-1 border border-slate-200 rounded text-xs bg-white">`;
             }
+            const isHeader = list.querySelectorAll('.tbl-row-wrap').length === 0;
+            const uploadBtnHtml = isHeader ? '' : '<button type="button" onclick="uploadForTableRow(this)" class="tbl-upload-btn h-7 px-2.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 flex-shrink-0" title="Upload PDF into link cell">Upload PDF</button>';
             wrap.innerHTML = `<div class="grid gap-1.5 tbl-row flex-1">${inputsHtml}</div>
+                ${uploadBtnHtml}
                 <button type="button" onclick="removeTableRow(this)" class="px-2 py-1 rounded border border-red-200 bg-white text-xs text-red-600 hover:bg-red-50 flex-shrink-0" title="Remove Row">&times;</button>`;
             list.appendChild(wrap);
             reindexTableRows(card);
@@ -1287,6 +1998,8 @@ require_once __DIR__ . '/_layout_top.php';
                             <button type="button" onclick="addBlockToSection(this.closest('.section-card').querySelector('.section-items'), 'info_table')" class="px-2.5 py-1 rounded-md bg-[#FAF8F3] border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-700">+ Info Table</button>
                             <button type="button" onclick="addBlockToSection(this.closest('.section-card').querySelector('.section-items'), 'table')" class="px-2.5 py-1 rounded-md bg-[#FAF8F3] border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-700">+ Table</button>
                             <button type="button" onclick="addBlockToSection(this.closest('.section-card').querySelector('.section-items'), 'split_card')" class="px-2.5 py-1 rounded-md bg-[#FAF8F3] border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-700">+ Photo + Text Card</button>
+                            <button type="button" onclick="addBlockToSection(this.closest('.section-card').querySelector('.section-items'), 'contact_card')" class="px-2.5 py-1 rounded-md bg-[#FAF8F3] border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-700">+ School Contact Card</button>
+                            <button type="button" onclick="addBlockToSection(this.closest('.section-card').querySelector('.section-items'), 'enquiry_form')" class="px-2.5 py-1 rounded-md bg-[#FAF8F3] border border-slate-200 hover:bg-slate-100 text-xs font-medium text-slate-700">+ Enquiry Form</button>
                         </div>
                         <div class="flex items-center gap-3">
                             <button type="button" onclick="deleteSection(this)" class="text-xs text-red-600 hover:underline">Delete Section</button>
@@ -1349,28 +2062,104 @@ require_once __DIR__ . '/_layout_top.php';
             }
         });
 
+        let activeInfoLinkInput = null;
+        let activeInfoTextInput = null;
+        let activeTableCellInput = null;
+        let activeRowTitle = '';
+        const replacedFilesList = [];
+        const addedDocsList = [];
+
+        function recordReplacedFile(oldUrl, newUrl, rowTitle) {
+            if (!newUrl || oldUrl === newUrl) return;
+            if (oldUrl && oldUrl.includes('/public/uploads/')) {
+                replacedFilesList.push({ old: oldUrl, new: newUrl });
+                const hidden = document.getElementById('replacedFilesJson');
+                if (hidden) hidden.value = JSON.stringify(replacedFilesList);
+            } else if (rowTitle) {
+                addedDocsList.push({ url: newUrl, title: rowTitle });
+                const addedHidden = document.getElementById('addedDocsJson');
+                if (addedHidden) addedHidden.value = JSON.stringify(addedDocsList);
+            }
+        }
+
+        function uploadForInfoRow(btn) {
+            const row = btn.closest('.info-row');
+            if (!row) return;
+            activeMediaCard = null;
+            activeTableCellInput = null;
+            activeInfoLinkInput = row.querySelector('input[name$="[link_url]"]');
+            activeInfoTextInput = row.querySelector('input[name$="[link_text]"]');
+            const detailsInp = row.querySelector('input[name$="[details]"]');
+            const labelInp = row.querySelector('input[name$="[label]"]');
+            activeRowTitle = (detailsInp && detailsInp.value.trim()) || (labelInp && labelInp.value.trim()) || '';
+            document.getElementById('blockMediaFile').click();
+        }
+
+        function uploadForTableRow(btn) {
+            const wrap = btn.closest('.tbl-row-wrap');
+            if (!wrap) return;
+            const inputs = Array.from(wrap.querySelectorAll('.tbl-row input'));
+            if (!inputs.length) return;
+            const linkCell = inputs.slice().reverse().find(i => /\[[^\]]*\]\([^)]*\)/.test(i.value)) || inputs[inputs.length - 1];
+            const titleCell = inputs.find(i => i !== linkCell && i.value.trim() && !/^\d+$/.test(i.value.trim()));
+            activeMediaCard = null;
+            activeInfoLinkInput = null;
+            activeInfoTextInput = null;
+            activeTableCellInput = linkCell;
+            activeRowTitle = titleCell ? titleCell.value.trim() : '';
+            document.getElementById('blockMediaFile').click();
+        }
+
         document.getElementById('blockMediaFile').addEventListener('change', async function () {
             const file = this.files[0];
-            if (!file || !activeMediaCard) return;
+            if (!file || (!activeMediaCard && !activeInfoLinkInput && !activeTableCellInput)) return;
             const status = document.getElementById('uploadStatus');
             status.textContent = 'Uploading file...';
 
             const fd = new FormData();
             fd.append('_csrf', csrfToken);
-            fd.append('media_type', 'video_or_doc');
+            fd.append('media_type', 'doc');
             fd.append('image', file);
 
             try {
                 const res = await fetch('upload-image', { method: 'POST', body: fd });
                 const data = await res.json();
                 if (!data.ok) throw new Error(data.error || 'Upload failed');
-                activeMediaCard.querySelector('.blk-media-url').value = data.url;
+                if (activeTableCellInput) {
+                    const cur = activeTableCellInput.value.trim();
+                    const mdRe = /\[([^\]]+)\]\(([^)]+)\)/;
+                    const m = cur.match(mdRe);
+                    if (m) {
+                        recordReplacedFile(m[2].trim(), data.url, activeRowTitle);
+                        activeTableCellInput.value = cur.replace(mdRe, `[${m[1]}](${data.url})`);
+                    } else {
+                        const label = cur && !cur.startsWith('http') && !cur.startsWith('/') ? cur : 'View Document';
+                        recordReplacedFile(cur, data.url, activeRowTitle);
+                        activeTableCellInput.value = `[${label}](${data.url})`;
+                    }
+                } else if (activeInfoLinkInput) {
+                    const oldVal = activeInfoLinkInput.value.trim();
+                    activeInfoLinkInput.value = data.url;
+                    recordReplacedFile(oldVal, data.url, activeRowTitle);
+                    if (activeInfoTextInput && !activeInfoTextInput.value.trim()) {
+                        activeInfoTextInput.value = 'Open PDF';
+                    }
+                } else if (activeMediaCard) {
+                    const mediaInp = activeMediaCard.querySelector('.blk-media-url');
+                    const oldVal = mediaInp ? mediaInp.value.trim() : '';
+                    if (mediaInp) mediaInp.value = data.url;
+                    recordReplacedFile(oldVal, data.url, '');
+                }
                 status.textContent = 'File uploaded. Click Save Page to publish.';
             } catch (err) {
                 status.textContent = err.message;
             } finally {
                 this.value = '';
                 activeMediaCard = null;
+                activeInfoLinkInput = null;
+                activeInfoTextInput = null;
+                activeTableCellInput = null;
+                activeRowTitle = '';
             }
         });
 
@@ -1426,7 +2215,7 @@ require_once __DIR__ . '/_layout_top.php';
                     <td class="px-5 py-3 text-right whitespace-nowrap space-x-2">
                         <a href="<?= e(url($pg['slug'])) ?>" target="_blank" class="text-xs text-slate-500 hover:text-[#A84F1A]">View</a>
                         <a href="pages?edit=<?= (int)$pg['id'] ?>" class="text-xs bg-[#162B4D] text-white px-3 py-1 rounded-md hover:opacity-90">Edit</a>
-                        <form method="POST" class="inline" data-confirm="Delete this page and its navigation links?">
+                        <form method="POST" class="inline" data-confirm="Delete &quot;<?= e($pg['title']) ?>&quot; (/<?= e($pg['slug']) ?>) and its navigation links?">
                             <?= Auth::csrfField() ?>
                             <input type="hidden" name="action" value="delete">
                             <input type="hidden" name="id" value="<?= (int)$pg['id'] ?>">

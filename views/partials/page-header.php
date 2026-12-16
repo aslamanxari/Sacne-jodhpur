@@ -1,6 +1,6 @@
 <?php
 $headerMaxWidth = $headerMaxWidth ?? 'max-w-5xl';
-$hasHeroImg = !empty($useHeroImage) && !empty($page['hero_image']);
+$hasHeroImg = false;
 $isCompact = !empty($compactHeader);
 $headerPadding = $isCompact ? 'py-3 sm:py-4' : 'py-6 sm:py-8';
 $titleSize = $isCompact ? 'text-xl sm:text-2xl' : 'text-2xl sm:text-3xl';

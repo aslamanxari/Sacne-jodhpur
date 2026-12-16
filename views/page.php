@@ -27,6 +27,15 @@ require __DIR__ . '/partials/page-header.php';
         $dom->loadHTML('<?xml encoding="utf-8" ?><div id="sp-root">' . $page['content_html'] . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
         $xp = new DOMXPath($dom);
         $root = $xp->query('//*[@id="sp-root"]')->item(0);
+        while ($root && $xp->query('./*', $root)->length === 1) {
+            $only = $xp->query('./*', $root)->item(0);
+            $onlyCls = ' ' . ($only->attributes?->getNamedItem('class')?->nodeValue ?? '') . ' ';
+            if (strtolower($only->nodeName) === 'div' && !str_contains($onlyCls, ' md:grid-cols-12 ') && !str_contains($onlyCls, ' divide-y ') && !str_contains($onlyCls, ' space-y-3 ')) {
+                $root = $only;
+            } else {
+                break;
+            }
+        }
         if ($root) {
             $current = null;
             foreach ($root->childNodes as $child) {
@@ -103,7 +112,10 @@ require __DIR__ . '/partials/page-header.php';
     }
 </style>
 <?php elseif ($useSequentialEditorial):
-    $currHtml = (string)$page['content_html'];
+    $currHtml = trim((string)$page['content_html']);
+    if (preg_match('~^<div\b[^>]*class="[^"]*\bspace-y-10\b[^"]*"[^>]*>(.*)</div>$~is', $currHtml, $m)) {
+        $currHtml = trim($m[1]);
+    }
     if (str_contains($currHtml, '<table')) {
         $currHtml = preg_replace('~<table\b[^>]*>.*?</table>~is', '<div class="ed-table-wrap">$0</div>', $currHtml);
     }
@@ -117,7 +129,7 @@ require __DIR__ . '/partials/page-header.php';
 ?>
 <section class="max-w-7xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
     <div class="prose-content curriculum-body space-y-8">
-        <?= $currHtml ?>
+        <?= resolve_page_dynamic_blocks($currHtml, (string)($page['slug'] ?? '')) ?>
     </div>
     <style>
         .curriculum-body .space-y-3 h2 { font-family: 'Playfair Display', serif; font-weight: 500; font-size: clamp(1.5rem, 2.5vw, 2rem); line-height: 1.28; color: #162B4D; margin: 0.25rem 0 0; }
@@ -130,7 +142,8 @@ require __DIR__ . '/partials/page-header.php';
         .curriculum-body .md\:grid-cols-12 h2 { margin-top: 0.25rem; color: #162B4D; }
         .curriculum-body .md\:grid-cols-12 p { margin-bottom: 0; }
         .curriculum-body .divide-y { background-color: #FFFFFF; border-radius: 0.75rem; padding: 0 1.5rem; border: 1px solid var(--hairline); }
-        .curriculum-body .divide-y p { margin: 0; }
+        .curriculum-body .divide-y > div { min-width: 0; }
+        .curriculum-body .divide-y p { margin: 0; min-width: 0; overflow-wrap: break-word; word-break: normal; }
         .curriculum-body .ed-table-wrap { background-color: #FFFFFF; border: 1px solid var(--hairline); border-radius: 0.75rem; overflow-x: auto; }
         .curriculum-body .ed-table-wrap table { width: 100%; border-collapse: collapse; margin: 0; display: table; }
         .curriculum-body .ed-table-wrap th { background-color: #162B4D; color: #F6F4EF; font-size: 0.75rem; font-weight: 500; padding: 0.875rem 1.25rem; border: 0; border-bottom: 1px solid var(--hairline); text-align: left; white-space: nowrap; }
@@ -154,6 +167,15 @@ require __DIR__ . '/partials/page-header.php';
         $dom->loadHTML('<?xml encoding="utf-8" ?><div id="ed-root">' . $page['content_html'] . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
         $xp = new DOMXPath($dom);
         $root = $xp->query('//*[@id="ed-root"]')->item(0);
+        while ($root && $xp->query('./*', $root)->length === 1) {
+            $only = $xp->query('./*', $root)->item(0);
+            $onlyCls = ' ' . ($only->attributes?->getNamedItem('class')?->nodeValue ?? '') . ' ';
+            if (strtolower($only->nodeName) === 'div' && !str_contains($onlyCls, ' md:grid-cols-12 ') && !str_contains($onlyCls, ' divide-y ') && !str_contains($onlyCls, ' space-y-3 ')) {
+                $root = $only;
+            } else {
+                break;
+            }
+        }
         if ($root) {
             $current = null;
             foreach ($root->childNodes as $child) {
@@ -270,7 +292,7 @@ require __DIR__ . '/partials/page-header.php';
     .dm-card .divide-y a { text-decoration: none; }
     .dm-card .divide-y a:hover { text-decoration: underline; }
     .dm-card img { margin: 0; }
-    .dm-card h2 { margin-top: 0.25rem; color: #162B4D; }
+    .dm-card h2 { margin-top: 0.25rem; color: #162B4D; font-weight: 500; line-height: 1.28; }
     .dm-card p { margin-bottom: 0; }
     .ed-table-wrap { background-color: #FFFFFF; border: 1px solid var(--hairline); border-radius: 0.75rem; overflow-x: auto; }
     .ed-table-wrap table { width: 100%; border-collapse: collapse; margin: 0; display: table; }
@@ -282,23 +304,38 @@ require __DIR__ . '/partials/page-header.php';
     .ed-table-wrap td:first-child { width: 5.5rem; font-variant-numeric: tabular-nums; color: #6E7570; }
     .ed-table-wrap td:nth-child(2) { font-weight: 500; color: #162B4D; }
 </style>
-<?php elseif ($isAbout): ?>
+<?php elseif ($isAbout):
+    $aboutHtml = trim((string)$page['content_html']);
+    if (preg_match('~^<div\b[^>]*class="[^"]*\bspace-y-10\b[^"]*"[^>]*>(.*)</div>$~is', $aboutHtml, $m)) {
+        $aboutHtml = trim($m[1]);
+    }
+    if (str_contains($aboutHtml, 'aspect-video') && !preg_match('~<div\b[^>]*class="[^"]*\bed-video-card\b[^"]*"~is', $aboutHtml)) {
+        $aboutHtml = preg_replace(
+            '~(<h[23]\b[^>]*>(?:(?!</h[23]>).)*</h[23]>\s*<p\b[^>]*>(?:(?!</p>).)*</p>\s*<div\b[^>]*class="[^"]*\baspect-video\b[^"]*"[^>]*>(?:(?!</div>).)*</div>)~is',
+            '<div class="space-y-3 ed-video-card">$1</div>',
+            $aboutHtml,
+            1
+        );
+    }
+?>
 <section class="max-w-7xl mx-auto px-4 sm:px-6 py-10 sm:py-14 space-y-10">
-    <div class="prose-content about-body">
-        <?= $page['content_html'] ?>
+    <div class="prose-content about-body space-y-10">
+        <?= resolve_page_dynamic_blocks($aboutHtml, (string)($page['slug'] ?? '')) ?>
     </div>
     <style>
         .about-body .bg-\[\#F6F4EF\] { background-color: #FFFFFF; }
         .about-body .divide-y { background-color: #FFFFFF; border-radius: 0.75rem; padding: 0 1.5rem; border: 1px solid var(--hairline); }
+        .about-body .divide-y > div { min-width: 0; }
+        .about-body .divide-y p { margin: 0; min-width: 0; overflow-wrap: break-word; word-break: normal; }
         .about-body .space-y-10 > * + * { margin-top: 2.5rem; }
-        .about-body div:has(> .aspect-video) {
+        .about-body div:not(.space-y-10):has(> .aspect-video) {
             background-color: #FFFFFF;
             border: 1px solid var(--hairline);
             border-radius: 0.75rem;
             padding: 1.5rem;
         }
         @media (min-width: 1024px) {
-            .about-body div:has(> .aspect-video) {
+            .about-body div:not(.space-y-10):has(> .aspect-video) {
                 padding: 2rem;
                 display: grid;
                 grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -307,12 +344,12 @@ require __DIR__ . '/partials/page-header.php';
                 align-items: center;
                 align-content: center;
             }
-            .about-body div:has(> .aspect-video) > h2 {
+            .about-body div:not(.space-y-10):has(> .aspect-video) > h2 {
                 grid-column: 1 / span 5;
                 margin: 0;
                 align-self: end;
             }
-            .about-body div:has(> .aspect-video) > p {
+            .about-body div:not(.space-y-10):has(> .aspect-video) > p {
                 grid-column: 1 / span 5;
                 margin: 0;
                 font-size: 0.875rem;
@@ -320,7 +357,7 @@ require __DIR__ . '/partials/page-header.php';
                 color: #4A524C;
                 align-self: start;
             }
-            .about-body div:has(> .aspect-video) > .aspect-video {
+            .about-body div:not(.space-y-10):has(> .aspect-video) > .aspect-video {
                 grid-column: 6 / span 7;
                 grid-row: 1 / span 3;
                 max-width: 100%;
@@ -338,42 +375,74 @@ require __DIR__ . '/partials/page-header.php';
             ? $aboutFormImg
             : upload_url($aboutFormImg);
     ?>
-        <div id="enquiry-form" class="bg-white rounded-xl border border-hairline p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <form method="POST" action="<?= e(url('submit-enquiry')) ?>" class="lg:col-span-7 space-y-4">
+        <div id="enquiry-form" class="bg-white rounded-xl border border-hairline p-5 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-center">
+            <form method="POST" action="<?= e(url('submit-enquiry')) ?>" class="lg:col-span-7 space-y-4 min-w-0">
                 <?= Auth::csrfField() ?>
                 <input type="hidden" name="type" value="contact">
                 <input type="hidden" name="return_slug" value="<?= e($page['slug'] ?: 'about') ?>">
 
                 <h2 class="text-2xl font-serif-heading text-[#1F2421]"><?= e($aboutFormHeading) ?></h2>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                        <label for="about-name" class="block text-xs font-medium text-[#4A524C] mb-1">First Name *</label>
+                    <div class="min-w-0">
+                        <label for="about-name" class="block text-xs font-medium text-[#4A524C] mb-1"><?= e(setting('about_label_name', 'First Name *') ?: 'First Name *') ?></label>
                         <input id="about-name" type="text" name="name" required class="w-full px-3.5 py-2.5 border border-hairline rounded-lg text-sm bg-[#FAF8F4]">
                     </div>
-                    <div>
-                        <label for="about-email" class="block text-xs font-medium text-[#4A524C] mb-1">Email</label>
+                    <div class="min-w-0">
+                        <label for="about-email" class="block text-xs font-medium text-[#4A524C] mb-1"><?= e(setting('about_label_email', 'Email') ?: 'Email') ?></label>
                         <input id="about-email" type="email" name="email" class="w-full px-3.5 py-2.5 border border-hairline rounded-lg text-sm bg-[#FAF8F4]">
                     </div>
-                    <div>
-                        <label for="about-phone" class="block text-xs font-medium text-[#4A524C] mb-1">Phone Number *</label>
+                    <div class="min-w-0">
+                        <label for="about-phone" class="block text-xs font-medium text-[#4A524C] mb-1"><?= e(setting('about_label_phone', 'Phone Number *') ?: 'Phone Number *') ?></label>
                         <input id="about-phone" type="tel" name="phone" required class="w-full px-3.5 py-2.5 border border-hairline rounded-lg text-sm bg-[#FAF8F4]">
                     </div>
-                    <div>
-                        <label for="about-subject" class="block text-xs font-medium text-[#4A524C] mb-1">Subject</label>
+                    <div class="min-w-0">
+                        <label for="about-subject" class="block text-xs font-medium text-[#4A524C] mb-1"><?= e(setting('about_label_subject', 'Subject') ?: 'Subject') ?></label>
                         <input id="about-subject" type="text" name="subject" class="w-full px-3.5 py-2.5 border border-hairline rounded-lg text-sm bg-[#FAF8F4]">
                     </div>
+                    <?= render_custom_form_fields('about_custom_fields', 'about') ?>
                 </div>
-                <div>
-                    <label for="about-message" class="block text-xs font-medium text-[#4A524C] mb-1">Your Message *</label>
+                <div class="min-w-0">
+                    <label for="about-message" class="block text-xs font-medium text-[#4A524C] mb-1"><?= e(setting('about_label_message', 'Your Message *') ?: 'Your Message *') ?></label>
                     <textarea id="about-message" name="message" required rows="4" class="w-full px-3.5 py-2.5 border border-hairline rounded-lg text-sm bg-[#FAF8F4]"></textarea>
                 </div>
                 <button type="submit" class="px-6 py-3 bg-[#162B4D] text-[#F6F4EF] text-sm font-medium rounded-lg hover:opacity-95 transition-opacity">
                     <?= e($aboutFormButton) ?>
                 </button>
             </form>
-            <div class="lg:col-span-5">
+            <div class="lg:col-span-5 min-w-0">
                 <img src="<?= e($aboutFormImgUrl) ?>" alt="<?= e($aboutFormImgAlt) ?>"
                      class="w-full aspect-square rounded-xl object-cover border border-hairline">
+            </div>
+        </div>
+    <?php endif; ?>
+
+    <?php
+    $aboutMapEnabled = setting('about_map_enabled', '1') === '1';
+    $aboutMapUrl = trim((string)setting('map_embed_url'));
+    if ($isAbout && $aboutMapEnabled && $aboutMapUrl !== ''):
+        $aboutMapHeading = trim((string)setting('about_map_heading', 'Campus location')) ?: 'Campus location';
+        $aboutMapLinkText = trim((string)setting('about_map_link_text', 'Open in Google Maps')) ?: 'Open in Google Maps';
+        $aboutMapLink = 'https://www.google.com/maps/search/?api=1&query=' . rawurlencode((string)setting('site_address', 'Sri Aurobindo Centre of New Education, Jodhpur, Rajasthan'));
+    ?>
+        <div class="bg-white rounded-xl border border-hairline p-5 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            <div class="lg:col-span-4 space-y-3">
+                <h2 class="text-xl font-serif-heading text-[#162B4D]"><?= e($aboutMapHeading) ?></h2>
+                <?php if (setting('site_address')): ?>
+                    <p class="text-sm text-[#4A524C] leading-relaxed"><?= e(setting('site_address')) ?></p>
+                <?php endif; ?>
+                <?php if (setting('school_timings')): ?>
+                    <p class="text-xs text-[#6E7570]">Hours: <?= e(setting('school_timings')) ?></p>
+                <?php endif; ?>
+                <div class="pt-1">
+                    <a href="<?= e($aboutMapLink) ?>" target="_blank" rel="noopener noreferrer"
+                       class="text-xs font-medium text-[#A84F1A] hover:underline">
+                        <?= e($aboutMapLinkText) ?>
+                    </a>
+                </div>
+            </div>
+            <div class="lg:col-span-8 rounded-lg overflow-hidden border border-hairline bg-[#FAF8F4] h-64 sm:h-72">
+                <iframe src="<?= e($aboutMapUrl) ?>" title="<?= e(setting('site_short_name', 'SACNE')) ?> Campus Location"
+                        class="w-full h-full border-0" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
             </div>
         </div>
     <?php endif; ?>

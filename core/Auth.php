@@ -56,17 +56,35 @@ final class Auth
         }
     }
 
+    private static function loginRateFile(): string
+    {
+        $ip = (string)($_SERVER['REMOTE_ADDR'] ?? 'cli');
+        return sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'sacne_login_rl_' . md5($ip) . '.json';
+    }
+
     public static function isLoginLocked(): int
     {
         self::initSession();
-        $lockUntil = (int)($_SESSION['_login_lock_until'] ?? 0);
-        if ($lockUntil > time()) {
-            return $lockUntil - time();
-        }
-        if ($lockUntil > 0 && $lockUntil <= time()) {
+        $now = time();
+        $sessLock = (int)($_SESSION['_login_lock_until'] ?? 0);
+        if ($sessLock > 0 && $sessLock <= $now) {
             unset($_SESSION['_login_lock_until'], $_SESSION['_login_attempts']);
+            $sessLock = 0;
         }
-        return 0;
+
+        $ipLock = 0;
+        $rlFile = self::loginRateFile();
+        if (is_file($rlFile)) {
+            $data = json_decode((string)@file_get_contents($rlFile), true);
+            $ipLock = (int)($data['lock_until'] ?? 0);
+            if ($ipLock > 0 && $ipLock <= $now) {
+                @unlink($rlFile);
+                $ipLock = 0;
+            }
+        }
+
+        $lockUntil = max($sessLock, $ipLock);
+        return $lockUntil > $now ? ($lockUntil - $now) : 0;
     }
 
     public static function attempt(string $email, string $password): bool
@@ -82,6 +100,7 @@ final class Auth
 
         if ($user && password_verify($password, $user['password_hash'])) {
             unset($_SESSION['_login_attempts'], $_SESSION['_login_lock_until']);
+            @unlink(self::loginRateFile());
             session_regenerate_id(true);
             $_SESSION['admin_user'] = [
                 'id'    => (int)$user['id'],
@@ -99,6 +118,13 @@ final class Auth
         if ($attempts >= self::MAX_LOGIN_ATTEMPTS) {
             $_SESSION['_login_lock_until'] = time() + self::LOCKOUT_SECONDS;
         }
+
+        $rlFile = self::loginRateFile();
+        $ipData = is_file($rlFile) ? (json_decode((string)@file_get_contents($rlFile), true) ?: []) : [];
+        $ipAttempts = (int)($ipData['attempts'] ?? 0) + 1;
+        $ipLockUntil = $ipAttempts >= self::MAX_LOGIN_ATTEMPTS ? (time() + self::LOCKOUT_SECONDS) : 0;
+        @file_put_contents($rlFile, json_encode(['attempts' => $ipAttempts, 'lock_until' => $ipLockUntil]), LOCK_EX);
+
         return false;
     }
 

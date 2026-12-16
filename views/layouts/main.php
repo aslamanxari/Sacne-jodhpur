@@ -53,20 +53,20 @@ $publicFlash  = flash('public');
         .text-accent-ink { color: var(--accent-ink); }
         .bg-accent { background-color: var(--accent); }
         .border-hairline { border-color: var(--hairline); }
-        .prose-content { overflow-wrap: anywhere; }
+        .prose-content { overflow-wrap: break-word; word-break: normal; }
         .prose-content p { margin-bottom: 16px; line-height: 1.75; color: var(--ink-secondary); }
         .prose-content h2, .prose-content h3, .prose-content h4 { font-weight: 600; color: var(--ink-primary); margin: 24px 0 10px; line-height: 1.3; }
         .prose-content ul, .prose-content ol { margin: 12px 0 16px 24px; color: var(--ink-secondary); }
         .prose-content ul { list-style: disc; }
         .prose-content ol { list-style: decimal; }
-        .prose-content table { width: 100%; border-collapse: collapse; margin: 20px 0; display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-        .prose-content th, .prose-content td { border: 1px solid var(--hairline); padding: 10px 14px; text-align: left; font-size: 14px; }
+        .prose-content table { width: 100%; border-collapse: collapse; margin: 20px 0; display: table; }
+        .prose-content th, .prose-content td { border: 1px solid var(--hairline); padding: 10px 14px; text-align: left; font-size: 14px; overflow-wrap: break-word; word-break: normal; }
         .prose-content th { background: var(--bg-subtle); font-weight: 600; white-space: nowrap; }
         .prose-content img { max-width: 100%; height: auto; border-radius: 12px; margin: 12px 0; }
         .prose-content .not-prose img { margin: 0; }
         .prose-content svg { width: 1rem; height: 1rem; display: inline-block; vertical-align: -0.15em; margin-right: 0.35rem; flex-shrink: 0; fill: currentColor; color: var(--primary); }
         .prose-content ul:has(svg) { list-style: none; margin-left: 0; }
-        .prose-content .not-prose svg { width: auto; height: auto; margin-right: 0; color: inherit; }
+        .prose-content .not-prose svg { width: auto; height: auto; margin-right: 0; color: inherit; fill: none; }
         .prose-content iframe { width: 100%; min-height: 420px; border: 1px solid var(--hairline); border-radius: 12px; margin: 20px 0; display: block; }
         .prose-content iframe[src*=".pdf"] { min-height: 640px; }
         .prose-content figure { margin: 12px 0; display: inline-block; max-width: 100%; vertical-align: top; }
@@ -99,13 +99,31 @@ $publicFlash  = flash('public');
         </a>
 
         <!-- Desktop Nav -->
+        <?php
+        $curRoute = current_route();
+        $isRouteMatch = static function (string $menuUrl) use ($curRoute): bool {
+            $path = trim((string)(parse_url($menuUrl, PHP_URL_PATH) ?? ''), '/');
+            if ($path === '' && $curRoute === '') return true;
+            if ($path === '') return false;
+            return $curRoute === $path || str_starts_with($curRoute, $path . '/');
+        };
+        ?>
         <nav class="hidden xl:flex items-center gap-0.5 shrink-0" aria-label="Main navigation">
             <?php foreach ($headerMenus as $item):
                 $hasKids = !empty($item['children']);
+                $isActive = $isRouteMatch((string)$item['url']);
+                if (!$isActive && $hasKids) {
+                    foreach ($item['children'] as $ch) {
+                        if ($isRouteMatch((string)$ch['url'])) {
+                            $isActive = true;
+                            break;
+                        }
+                    }
+                }
             ?>
                 <div class="relative group">
                     <a href="<?= e(url($item['url'])) ?>"
-                       class="px-2.5 py-2 rounded-lg text-sm font-medium text-[#4A524C] hover:text-[#1F2421] hover:bg-[#EFECE4] inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150">
+                       class="px-2.5 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-1 whitespace-nowrap transition-colors duration-150 <?= $isActive ? 'bg-[#EFECE4] text-[#1F2421]' : 'text-[#4A524C] hover:text-[#1F2421] hover:bg-[#EFECE4]' ?>">
                         <?= e($item['title']) ?>
                         <?php if ($hasKids): ?>
                             <i data-lucide="chevron-down" class="w-3.5 h-3.5 opacity-60 shrink-0"></i>
@@ -236,7 +254,7 @@ $footerMapLink = 'https://www.google.com/maps/search/?api=1&query=' . rawurlenco
                 <iframe src="<?= e($footerMapUrl) ?>" title="<?= e(setting('site_short_name', 'SACNE')) ?> Campus Location" class="relative z-10 w-full h-full border-0" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
             </div>
             <a href="<?= e($footerMapLink) ?>" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-xs text-[#F4B840] hover:underline">
-                Open in Google Maps &rarr;
+                <?= e(setting('contact_map_link_text', 'Open in Google Maps') ?: 'Open in Google Maps') ?>
             </a>
         </div>
         <?php endif; ?>
@@ -244,7 +262,7 @@ $footerMapLink = 'https://www.google.com/maps/search/?api=1&query=' . rawurlenco
     <div class="border-t border-white/10 py-4 px-4 sm:px-6 text-xs text-[#9AA39C]">
         <div class="max-w-7xl mx-auto flex flex-wrap justify-between items-center gap-2">
             <span>&copy; <?= date('Y') ?> <?= e(setting('site_name')) ?></span>
-            <span><?= e(setting('site_address')) ?></span>
+            <span>All rights reserved</span>
         </div>
     </div>
 </footer>

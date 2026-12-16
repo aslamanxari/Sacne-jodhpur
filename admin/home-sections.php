@@ -194,6 +194,12 @@ function build_section_payload(string $key, array $post, array $files): array
     }
 
     if ($key === 'contact_form') {
+        $homeCustomJson = sanitize_custom_form_fields(is_array($_POST['home_custom_fields'] ?? null) ? $_POST['home_custom_fields'] : []);
+        $sStmt = db()->prepare('INSERT INTO site_settings (setting_key, setting_value, setting_group) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)');
+        $sStmt->execute(['home_custom_fields', $homeCustomJson, 'home']);
+        foreach (['home_label_name' => 'Your name *', 'home_label_phone' => 'Phone number *', 'home_label_email' => 'Email', 'home_label_subject' => 'Subject', 'home_label_message' => 'Message *'] as $lk => $ld) {
+            $sStmt->execute([$lk, trim((string)($d[$lk] ?? $ld)), 'home']);
+        }
         return [
             'description' => trim((string)($d['description'] ?? '')),
             'button_text' => trim((string)($d['button_text'] ?? '')),
@@ -564,6 +570,13 @@ $sectionHints = [
 
             <?php elseif ($sKey === 'contact_form'): ?>
                 <div class="space-y-4">
+                    <div class="bg-[#FAF8F3] border border-slate-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span class="text-slate-600">Campus address, phone, email, and school hours shown on the left come from <strong>School Settings</strong>. Submitted messages appear in Enquiries.</span>
+                        <div class="flex items-center gap-4 whitespace-nowrap">
+                            <a href="settings" class="font-medium text-[#A84F1A] hover:underline">Open School Settings &rarr;</a>
+                            <a href="enquiries?type=contact" class="font-medium text-[#A84F1A] hover:underline">Open Enquiries &rarr;</a>
+                        </div>
+                    </div>
                     <div>
                         <label class="block text-xs font-medium text-slate-600 mb-1">Intro Description</label>
                         <textarea name="data[description]" rows="2" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"><?= e(array_key_exists('description', $data) ? $data['description'] : 'Questions about admissions, campus visits, or academics? Write to our office and we will respond during school hours.') ?></textarea>
@@ -572,6 +585,32 @@ $sectionHints = [
                         <label class="block text-xs font-medium text-slate-600 mb-1">Submit Button Text</label>
                         <input type="text" name="data[button_text]" value="<?= e(array_key_exists('button_text', $data) ? $data['button_text'] : 'Send message') ?>" placeholder="Send message" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
                     </div>
+                    <div class="pt-4 border-t border-slate-100">
+                        <div class="text-xs font-medium text-slate-700 mb-3">Form Field Labels</div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Name Field</label>
+                                <input type="text" name="data[home_label_name]" value="<?= e(setting('home_label_name', 'Your name *')) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Phone Field</label>
+                                <input type="text" name="data[home_label_phone]" value="<?= e(setting('home_label_phone', 'Phone number *')) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Email Field</label>
+                                <input type="text" name="data[home_label_email]" value="<?= e(setting('home_label_email', 'Email')) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                            </div>
+                            <div class="min-w-0">
+                                <label class="block text-xs text-slate-500 mb-1">Subject Field</label>
+                                <input type="text" name="data[home_label_subject]" value="<?= e(setting('home_label_subject', 'Subject')) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                            </div>
+                            <div class="min-w-0 sm:col-span-2">
+                                <label class="block text-xs text-slate-500 mb-1">Message Field</label>
+                                <input type="text" name="data[home_label_message]" value="<?= e(setting('home_label_message', 'Message *')) ?>" class="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm">
+                            </div>
+                        </div>
+                    </div>
+                    <?php render_admin_custom_fields_builder('home_custom_fields', 'home_custom_fields', false); ?>
                 </div>
             <?php endif; ?>
 

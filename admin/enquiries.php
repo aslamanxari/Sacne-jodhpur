@@ -90,7 +90,7 @@ require_once __DIR__ . '/_layout_top.php';
                         </div>
                     <?php endif; ?>
                     <?php if ($eq['attachment_path']): ?>
-                        <a href="<?= e(upload_url($eq['attachment_path'])) ?>" target="_blank" class="inline-block mt-2 text-xs text-[#D97736] font-semibold hover:underline">Download Attachment / Resume &nearr;</a>
+                        <a href="<?= e(url('enquiry-file/' . (int)$eq['id'])) ?>" target="_blank" class="inline-block mt-2 text-xs text-[#D97736] font-semibold hover:underline">Download Attachment / Resume &nearr;</a>
                     <?php endif; ?>
                 </div>
                 <div class="flex items-center gap-2">

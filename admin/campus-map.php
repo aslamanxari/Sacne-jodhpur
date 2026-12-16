@@ -23,10 +23,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!empty($_FILES['photo']['tmp_name'])) {
                 $photoPath = Uploader::upload($_FILES['photo'], 'campus_map', 'image', 10) ?? $photoPath;
             }
-            if (!empty($_FILES['video']['tmp_name'])) {
-                $videoPath = Uploader::upload($_FILES['video'], 'campus_map', 'video_or_doc', 100) ?? $videoPath;
-            } elseif (isset($_POST['video_url'])) {
-                $videoPath = trim($_POST['video_url']);
+            if (isset($_POST['video_url'])) {
+                $videoUrl = trim((string)$_POST['video_url']);
+                if ($videoUrl !== '' && !preg_match('#^https?://(?:www\.|m\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com)/#i', $videoUrl)) {
+                    throw new RuntimeException('Please enter a valid YouTube video link (youtube.com or youtu.be). Direct video uploads are disabled.');
+                }
+                $videoPath = $videoUrl;
             }
 
             $params = [
@@ -54,6 +56,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         } catch (Throwable $ex) {
             flash('admin', $ex->getMessage(), 'error');
+            redirect($id > 0 ? 'admin/campus-map?edit=' . $id : 'admin/campus-map');
         }
     } elseif ($action === 'delete') {
         $id = (int)$_POST['id'];
@@ -119,49 +122,49 @@ require_once __DIR__ . '/_layout_top.php';
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Building / Zone Title *</label>
-                <input type="text" name="title" required value="<?= e($ep['title']) ?>" class="w-full px-3 py-2 border rounded-lg text-sm">
+                <label class="block text-xs font-medium text-stone-600 mb-1">Building / Zone Title</label>
+                <input type="text" name="title" required value="<?= e($ep['title']) ?>" class="w-full h-9 px-3 border border-stone-200 rounded-lg text-sm">
             </div>
             <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Subtitle / Tag</label>
-                <input type="text" name="zone_label" value="<?= e($ep['zone_label']) ?>" class="w-full px-3 py-2 border rounded-lg text-sm">
+                <label class="block text-xs font-medium text-stone-600 mb-1">Subtitle / Tag</label>
+                <input type="text" name="zone_label" value="<?= e($ep['zone_label']) ?>" class="w-full h-9 px-3 border border-stone-200 rounded-lg text-sm">
             </div>
             <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">X Position (%)</label>
-                <input type="number" step="0.01" name="x_percent" id="xInput" value="<?= e((string)$ep['x_percent']) ?>" class="w-full px-3 py-2 border rounded-lg text-sm">
+                <label class="block text-xs font-medium text-stone-600 mb-1">X Position (%)</label>
+                <input type="number" step="0.01" name="x_percent" id="xInput" value="<?= e((string)$ep['x_percent']) ?>" class="w-full h-9 px-3 border border-stone-200 rounded-lg text-sm tabular-nums">
             </div>
             <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Y Position (%)</label>
-                <input type="number" step="0.01" name="y_percent" id="yInput" value="<?= e((string)$ep['y_percent']) ?>" class="w-full px-3 py-2 border rounded-lg text-sm">
+                <label class="block text-xs font-medium text-stone-600 mb-1">Y Position (%)</label>
+                <input type="number" step="0.01" name="y_percent" id="yInput" value="<?= e((string)$ep['y_percent']) ?>" class="w-full h-9 px-3 border border-stone-200 rounded-lg text-sm tabular-nums">
             </div>
         </div>
 
         <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">Description (shown on hover/click)</label>
-            <textarea name="description" rows="2" class="w-full px-3 py-2 border rounded-lg text-sm"><?= e($ep['description']) ?></textarea>
+            <label class="block text-xs font-medium text-stone-600 mb-1">Description (shown on hover/click)</label>
+            <textarea name="description" rows="2" class="w-full px-3 py-2 border border-stone-200 rounded-lg text-sm"><?= e($ep['description']) ?></textarea>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Upload Photo (for Hover Card)</label>
-                <input type="file" name="photo" accept="image/*" class="text-xs w-full">
+                <label class="block text-xs font-medium text-stone-600 mb-1">Upload Photo (for Hover Card)</label>
+                <input type="file" name="photo" accept="image/*" class="text-xs w-full text-stone-600">
                 <?php if ($ep['photo_path']): ?>
-                    <img src="<?= e(upload_url($ep['photo_path'])) ?>" class="h-14 mt-2 rounded border object-cover">
+                    <img src="<?= e(upload_url($ep['photo_path'])) ?>" class="h-14 mt-2 rounded border border-stone-200 object-cover">
                 <?php endif; ?>
             </div>
             <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Upload Video (MP4) or Paste URL</label>
-                <input type="file" name="video" accept="video/mp4,video/webm" class="text-xs w-full mb-1">
-                <input type="text" name="video_url" value="<?= e($ep['video_path']) ?>" placeholder="sacne/...mp4 or https://..." class="w-full px-2 py-1 border rounded text-xs">
+                <label class="block text-xs font-medium text-stone-600 mb-1">YouTube Video Link (optional)</label>
+                <input type="url" name="video_url" value="<?= e($ep['video_path']) ?>" placeholder="https://www.youtube.com/watch?v=..." class="w-full h-9 px-3 border border-stone-200 rounded-lg text-xs">
+                <p class="text-xs text-stone-400 mt-1">Only YouTube links are supported (youtube.com / youtu.be).</p>
             </div>
         </div>
 
         <div class="flex items-center justify-between pt-2">
-            <div class="flex items-center gap-4 text-sm">
+            <div class="flex items-center gap-4 text-sm text-stone-700">
                 <label class="flex items-center gap-1.5"><input type="checkbox" name="is_active" <?= $ep['is_active'] ? 'checked' : '' ?>> Active</label>
-                <label class="flex items-center gap-1.5">Order: <input type="number" name="sort_order" value="<?= (int)$ep['sort_order'] ?>" class="w-14 px-2 py-1 border rounded text-xs"></label>
+                <label class="flex items-center gap-1.5">Order: <input type="number" name="sort_order" value="<?= (int)$ep['sort_order'] ?>" class="w-16 h-8 px-2 border border-stone-200 rounded text-xs tabular-nums"></label>
             </div>
-            <button type="submit" class="bg-[#162B4D] hover:bg-[#10203A] text-white text-sm font-semibold px-5 py-2 rounded-lg">Save Pin</button>
+            <button type="submit" class="h-9 px-5 rounded-lg bg-[#162B4D] hover:opacity-95 text-white text-xs font-medium transition-opacity duration-150">Save Pin</button>
         </div>
     </form>
 </div>

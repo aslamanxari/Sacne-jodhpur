@@ -12,6 +12,7 @@ $stats = [
     'tcs'       => (int)$pdo->query('SELECT COUNT(*) FROM transfer_certificates WHERE is_active = 1')->fetchColumn(),
     'docs'      => (int)$pdo->query('SELECT COUNT(*) FROM documents WHERE is_active = 1')->fetchColumn(),
     'pages'     => (int)$pdo->query('SELECT COUNT(*) FROM pages WHERE is_published = 1')->fetchColumn(),
+    'blogs'     => (int)$pdo->query('SELECT COUNT(*) FROM blog_posts WHERE is_published = 1')->fetchColumn(),
 ];
 
 $recentEnquiries = $pdo->query('SELECT * FROM enquiries ORDER BY created_at DESC LIMIT 8')->fetchAll();
@@ -38,7 +39,7 @@ $recentEnquiries = $pdo->query('SELECT * FROM enquiries ORDER BY created_at DESC
             <div class="text-2xl font-medium tabular-nums text-stone-900 mt-1"><?= $stats['gallery'] ?></div>
         </a>
     </div>
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <a href="tc" class="bg-white rounded-xl p-5 border border-stone-200 hover:border-stone-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#162B4D]/30">
             <div class="text-xs font-medium text-stone-500">Transfer Certificates</div>
             <div class="text-2xl font-medium tabular-nums text-stone-900 mt-1"><?= $stats['tcs'] ?></div>
@@ -50,6 +51,10 @@ $recentEnquiries = $pdo->query('SELECT * FROM enquiries ORDER BY created_at DESC
         <a href="pages" class="bg-white rounded-xl p-5 border border-stone-200 hover:border-stone-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#162B4D]/30">
             <div class="text-xs font-medium text-stone-500">Published Pages</div>
             <div class="text-2xl font-medium tabular-nums text-stone-900 mt-1"><?= $stats['pages'] ?></div>
+        </a>
+        <a href="blog" class="bg-white rounded-xl p-5 border border-stone-200 hover:border-stone-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#162B4D]/30">
+            <div class="text-xs font-medium text-stone-500">Published Blog Posts</div>
+            <div class="text-2xl font-medium tabular-nums text-stone-900 mt-1"><?= $stats['blogs'] ?></div>
         </a>
     </div>
 </div>

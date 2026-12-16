@@ -5,7 +5,7 @@ require dirname(__DIR__) . '/partials/page-header.php';
 ?>
 
 <section class="max-w-7xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
-    <?php if (trim(strip_tags($page['content_html'])) !== ''): ?>
+    <?php if (has_renderable_content($page['content_html'] ?? '')): ?>
         <div class="max-w-4xl mb-8 gallery-intro">
             <?= $page['content_html'] ?>
         </div>

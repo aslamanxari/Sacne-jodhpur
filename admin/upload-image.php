@@ -33,11 +33,16 @@ if (empty($_FILES['image']['tmp_name'])) {
     exit;
 }
 
-$mediaType = ($_POST['media_type'] ?? 'image') === 'video_or_doc' ? 'video_or_doc' : 'image';
-$maxMb = $mediaType === 'video_or_doc' ? 50 : 8;
+$mediaType = ($_POST['media_type'] ?? 'image') === 'doc' ? 'doc' : 'image';
+$maxMb = $mediaType === 'doc' ? 15 : 8;
+$folder = trim((string)($_POST['folder'] ?? 'pages'));
 
 try {
-    $path = Uploader::upload($_FILES['image'], 'pages', $mediaType, $maxMb);
+    if ($mediaType === 'image' && ($folder === 'blog' || str_starts_with($folder, 'blog/'))) {
+        $path = Uploader::uploadWebp($_FILES['image'], $folder, 10, 90);
+    } else {
+        $path = Uploader::upload($_FILES['image'], 'pages', $mediaType, $maxMb);
+    }
     if (!$path) {
         throw new RuntimeException('Upload failed.');
     }

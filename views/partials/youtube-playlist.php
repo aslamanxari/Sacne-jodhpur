@@ -1,5 +1,7 @@
 <?php
 $ytChannelUrl = setting('youtube_url', 'https://www.youtube.com/@sacnejodhpur') ?: 'https://www.youtube.com/@sacnejodhpur';
+$ytChannelAvatar = 'https://yt3.googleusercontent.com/ytc/AIdro_kGLdsFEa8BHlOdeTTom9hqAiIsmnbaVNEPgsdRE8SK8g=s176-c-k-c0x00ffffff-no-rj';
+$ytFallbackLogo = setting('logo_path') ? upload_url(setting('logo_path')) : '';
 $ytVideos = [
     ['id' => '79XPBPuM9NM', 'title' => 'AURO UTSAV PART-2 05 11 26'],
     ['id' => 'Xx7dqSAPhpA', 'title' => 'AURO UTSAV PART- 1 05 11 26'],
@@ -21,9 +23,11 @@ $ytVideos = [
 <div class="pt-8 border-t border-hairline space-y-6" id="sacne-yt-section">
     <div class="flex flex-wrap items-center justify-between gap-4 bg-white rounded-xl border border-hairline p-4 sm:p-5">
         <div class="flex items-center gap-3 min-w-0">
-            <?php if (setting('logo_path')): ?>
-                <img src="<?= e(upload_url(setting('logo_path'))) ?>" alt="<?= e(setting('site_short_name', 'SACNE')) ?>" class="w-11 h-11 rounded-full object-cover border border-hairline shrink-0">
-            <?php endif; ?>
+            <img src="<?= e($ytChannelAvatar) ?>"
+                 alt="<?= e(setting('site_short_name', 'SACNE')) ?> YouTube Channel"
+                 referrerpolicy="no-referrer"
+                 <?php if ($ytFallbackLogo): ?>onerror="this.onerror=null;this.src='<?= e($ytFallbackLogo) ?>';"<?php endif; ?>
+                 class="w-11 h-11 rounded-full object-cover border border-hairline shrink-0">
             <div class="min-w-0">
                 <div class="font-serif-heading text-base sm:text-lg text-[#162B4D] truncate"><?= e(setting('site_name', 'Sri Aurobindo Centre of New Education')) ?></div>
                 <div class="text-xs text-[#6E7570]">Official School YouTube Channel</div>

@@ -36,7 +36,7 @@ $photoAt = fn(int $i) => $galPhotos[$i] ?? $heroImg;
 
 <?php if ($heroSection): ?>
 <!-- Slide 1: Digital Sanctuary Hero (Aurobindo Blue + Terracotta UI Kit) -->
-<section class="relative bg-[#162B4D] text-[#F6F4EF] overflow-hidden border-b border-hairline">
+<section class="relative bg-[#162B4D] text-[#F6F4EF] overflow-hidden border-b border-hairline min-h-[calc(100vh-4rem)] sm:min-h-[calc(100vh-5rem)] flex flex-col justify-between">
     <?php if ($heroImg): ?>
         <img src="<?= e($heroImg) ?>" alt="<?= e(setting('site_name', 'Sri Aurobindo Centre of New Education')) ?> Campus"
              class="absolute inset-0 w-full h-full object-cover object-center">
@@ -53,7 +53,7 @@ $photoAt = fn(int $i) => $galPhotos[$i] ?? $heroImg;
         <path d="M162 38 C140 78, 78 140, 38 162 C60 122, 122 60, 162 38 Z"/>
     </svg>
 
-    <div class="max-w-7xl mx-auto px-6 py-20 lg:py-28 relative z-10">
+    <div class="max-w-7xl w-full mx-auto px-6 py-12 lg:py-16 my-auto relative z-10">
         <div class="max-w-2xl space-y-6">
             <div class="text-sm sm:text-base font-medium text-[#F4B840]"><?= e(!empty($heroFirst['badge']) ? $heroFirst['badge'] : setting('site_motto')) ?></div>
             <h1 class="text-4xl sm:text-5xl lg:text-[54px] font-serif-heading leading-[1.12] text-[#F4B840]">
@@ -86,11 +86,11 @@ $photoAt = fn(int $i) => $galPhotos[$i] ?? $heroImg;
     <?php if ($noticesSection && $notices): ?>
         <div class="relative z-10 border-t border-white/15 bg-[#10203A]/95">
             <div class="max-w-7xl mx-auto px-6 py-3 flex flex-wrap items-center justify-between gap-4 text-xs sm:text-sm">
-                <div class="flex items-center gap-3 min-w-0">
+                <a href="#notices" class="flex items-center gap-3 min-w-0 group">
                     <span class="w-2 h-2 rounded-full bg-[#F4B840] flex-shrink-0"></span>
                     <span class="text-[#F4B840] font-medium flex-shrink-0">Notice</span>
-                    <span class="text-[#E6ECE7] truncate"><?= e($notices[0]['title']) ?></span>
-                </div>
+                    <span class="text-[#E6ECE7] group-hover:text-white truncate transition-colors duration-150"><?= e($notices[0]['title']) ?></span>
+                </a>
                 <a href="#notices" class="text-[#F6F4EF] hover:text-[#F4B840] font-medium flex-shrink-0 transition-colors duration-150">
                     View all notices &rarr;
                 </a>
@@ -348,18 +348,20 @@ $facCtaUrl  = array_key_exists('cta_url', $facData) && trim((string)$facData['ct
                         $pinImg = $pin['photo_path'] ? upload_url($pin['photo_path']) : '';
                         $pinVid = $pin['video_path'] ? upload_url($pin['video_path']) : '';
                         $hasVideo = $pinVid !== '';
+                        $pinPayload = json_encode([
+                            'title' => $pin['title'],
+                            'zone'  => $pin['zone_label'],
+                            'desc'  => $pin['description'],
+                            'photo' => $pinImg,
+                            'video' => $pinVid,
+                        ], JSON_HEX_APOS | JSON_HEX_QUOT);
                     ?>
                         <div class="group absolute -translate-x-1/2 -translate-y-1/2 z-20 hover:z-40"
-                             style="left: <?= e((string)$pin['x_percent']) ?>%; top: <?= e((string)$pin['y_percent']) ?>%;">
+                             style="left: <?= e((string)$pin['x_percent']) ?>%; top: <?= e((string)$pin['y_percent']) ?>%;"
+                             data-campus-pin='<?= $pinPayload ?>'>
 
                             <button type="button"
-                                    onclick='openCampusModal(<?= json_encode([
-                                        "title" => $pin["title"],
-                                        "zone"  => $pin["zone_label"],
-                                        "desc"  => $pin["description"],
-                                        "photo" => $pinImg,
-                                        "video" => $pinVid,
-                                    ], JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'
+                                    onclick="openCampusModal(JSON.parse(this.closest('[data-campus-pin]').dataset.campusPin))"
                                     class="relative flex flex-col items-center focus:outline-none">
                                 <!-- Teardrop Pin Marker (Slide 9) -->
                                 <span class="w-8 h-8 rounded-full rounded-br-none rotate-45 <?= $hasVideo ? 'bg-[#D97736]' : 'bg-[#4A6B53]' ?> text-[#F6F4EF] border-2 border-white shadow-md flex items-center justify-center">
@@ -370,7 +372,9 @@ $facCtaUrl  = array_key_exists('cta_url', $facData) && trim((string)$facData['ct
                             </button>
 
                             <!-- Hover Preview Speech-Bubble Card (Slide 9) -->
-                            <div class="pointer-events-none opacity-0 invisible group-hover:opacity-100 group-hover:visible group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:visible group-focus-within:pointer-events-auto transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-3 w-56 bg-white rounded-xl shadow-2xl border border-hairline">
+                            <button type="button"
+                                    onclick="openCampusModal(JSON.parse(this.closest('[data-campus-pin]').dataset.campusPin))"
+                                    class="pointer-events-none opacity-0 invisible group-hover:opacity-100 group-hover:visible group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:visible group-focus-within:pointer-events-auto transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-3 w-56 bg-white rounded-xl shadow-2xl border border-hairline text-left cursor-pointer focus:outline-none">
                                 <div class="overflow-hidden rounded-xl">
                                     <?php if ($pinImg): ?>
                                         <div class="relative h-28 bg-[#1F2421] m-2 rounded-lg overflow-hidden">
@@ -394,7 +398,7 @@ $facCtaUrl  = array_key_exists('cta_url', $facData) && trim((string)$facData['ct
                                 </div>
                                 <!-- Downward Pointer Triangle -->
                                 <div class="w-3 h-3 bg-white border-r border-b border-hairline rotate-45 absolute -bottom-1.5 left-1/2 -translate-x-1/2"></div>
-                            </div>
+                            </button>
                         </div>
                     <?php endforeach; ?>
                 </div>
@@ -608,35 +612,36 @@ if ($gallerySection && !empty($galleryPreview)):
         </div>
 
         <!-- Right 7 Cols: Enquiry Form -->
-        <form id="enquiry-form" method="POST" action="<?= e(url('submit-enquiry')) ?>" class="lg:col-span-7 bg-white rounded-xl border border-hairline p-6 sm:p-8 space-y-5">
+        <form id="enquiry-form" method="POST" action="<?= e(url('submit-enquiry')) ?>" class="lg:col-span-7 min-w-0 bg-white rounded-xl border border-hairline p-5 sm:p-8 space-y-5">
             <?= Auth::csrfField() ?>
             <input type="hidden" name="type" value="contact">
             <input type="hidden" name="return_slug" value="home">
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                    <label for="home-name" class="block text-xs font-medium text-[#4A524C] mb-1.5">Your name *</label>
+                    <label for="home-name" class="block text-xs font-medium text-[#4A524C] mb-1.5"><?= e(setting('home_label_name', 'Your name *') ?: 'Your name *') ?></label>
                     <input id="home-name" type="text" name="name" required
                            class="w-full px-3.5 py-2.5 border border-hairline rounded-lg text-sm text-[#1F2421] bg-[#FAF8F4] focus:outline-none focus:border-[#2B3F31] focus:ring-2 focus:ring-[#2B3F31]/10 transition-colors">
                 </div>
                 <div>
-                    <label for="home-phone" class="block text-xs font-medium text-[#4A524C] mb-1.5">Phone number *</label>
+                    <label for="home-phone" class="block text-xs font-medium text-[#4A524C] mb-1.5"><?= e(setting('home_label_phone', 'Phone number *') ?: 'Phone number *') ?></label>
                     <input id="home-phone" type="tel" name="phone" required
                            class="w-full px-3.5 py-2.5 border border-hairline rounded-lg text-sm text-[#1F2421] bg-[#FAF8F4] focus:outline-none focus:border-[#2B3F31] focus:ring-2 focus:ring-[#2B3F31]/10 transition-colors">
                 </div>
                 <div>
-                    <label for="home-email" class="block text-xs font-medium text-[#4A524C] mb-1.5">Email</label>
+                    <label for="home-email" class="block text-xs font-medium text-[#4A524C] mb-1.5"><?= e(setting('home_label_email', 'Email') ?: 'Email') ?></label>
                     <input id="home-email" type="email" name="email"
                            class="w-full px-3.5 py-2.5 border border-hairline rounded-lg text-sm text-[#1F2421] bg-[#FAF8F4] focus:outline-none focus:border-[#2B3F31] focus:ring-2 focus:ring-[#2B3F31]/10 transition-colors">
                 </div>
                 <div>
-                    <label for="home-subject" class="block text-xs font-medium text-[#4A524C] mb-1.5">Subject</label>
+                    <label for="home-subject" class="block text-xs font-medium text-[#4A524C] mb-1.5"><?= e(setting('home_label_subject', 'Subject') ?: 'Subject') ?></label>
                     <input id="home-subject" type="text" name="subject"
                            class="w-full px-3.5 py-2.5 border border-hairline rounded-lg text-sm text-[#1F2421] bg-[#FAF8F4] focus:outline-none focus:border-[#2B3F31] focus:ring-2 focus:ring-[#2B3F31]/10 transition-colors">
                 </div>
+                <?= render_custom_form_fields('home_custom_fields', 'home', 'focus:outline-none focus:border-[#2B3F31] focus:ring-2 focus:ring-[#2B3F31]/10 transition-colors') ?>
             </div>
             <div>
-                <label for="home-message" class="block text-xs font-medium text-[#4A524C] mb-1.5">Message *</label>
+                <label for="home-message" class="block text-xs font-medium text-[#4A524C] mb-1.5"><?= e(setting('home_label_message', 'Message *') ?: 'Message *') ?></label>
                 <textarea id="home-message" name="message" required rows="4"
                           class="w-full px-3.5 py-2.5 border border-hairline rounded-lg text-sm text-[#1F2421] bg-[#FAF8F4] focus:outline-none focus:border-[#2B3F31] focus:ring-2 focus:ring-[#2B3F31]/10 transition-colors"></textarea>
             </div>
@@ -715,6 +720,22 @@ function activateDimSlide(idx) {
     });
     restartDimAutoplay();
 }
+function getYouTubeId(url) {
+    if (!url) return null;
+    try {
+        const u = new URL(url, window.location.origin);
+        const host = u.hostname.replace(/^www\./, '');
+        if (host === 'youtu.be') {
+            return u.pathname.slice(1).split('/')[0] || null;
+        }
+        if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+            if (u.pathname === '/watch') return u.searchParams.get('v');
+            const m = u.pathname.match(/^\/(embed|shorts|live)\/([^/?#]+)/);
+            if (m) return m[2];
+        }
+    } catch (_) {}
+    return null;
+}
 function openCampusModal(data) {
     document.getElementById('cmTitle').textContent = data.title || '';
     document.getElementById('cmZone').textContent = data.zone || '';
@@ -722,15 +743,26 @@ function openCampusModal(data) {
     const mediaBox = document.getElementById('cmMedia');
     mediaBox.innerHTML = '';
     if (data.video) {
-        const video = document.createElement('video');
-        video.controls = true;
-        video.autoplay = true;
-        video.className = 'w-full max-h-[60vh] bg-black';
-        const source = document.createElement('source');
-        source.src = data.video;
-        source.type = 'video/mp4';
-        video.appendChild(source);
-        mediaBox.appendChild(video);
+        const ytId = getYouTubeId(data.video);
+        if (ytId) {
+            const iframe = document.createElement('iframe');
+            iframe.src = 'https://www.youtube.com/embed/' + encodeURIComponent(ytId) + '?autoplay=1&rel=0';
+            iframe.title = data.title || 'Campus Video';
+            iframe.className = 'w-full aspect-video max-h-[60vh] bg-black';
+            iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
+            iframe.allowFullscreen = true;
+            mediaBox.appendChild(iframe);
+        } else {
+            const video = document.createElement('video');
+            video.controls = true;
+            video.autoplay = true;
+            video.className = 'w-full max-h-[60vh] bg-black';
+            const source = document.createElement('source');
+            source.src = data.video;
+            source.type = 'video/mp4';
+            video.appendChild(source);
+            mediaBox.appendChild(video);
+        }
     } else if (data.photo) {
         const img = document.createElement('img');
         img.src = data.photo;
