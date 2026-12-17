@@ -11,7 +11,7 @@ Options -Indexes
     RewriteRule ^admin/?$ admin/index.php [QSA,L]
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteCond %{REQUEST_FILENAME} !-d
-    RewriteCond %{DOCUMENT_ROOT}/scane/admin/$1.php -f
+    RewriteCond %{REQUEST_FILENAME}.php -f
     RewriteRule ^admin/([a-zA-Z0-9_-]+)/?$ admin/$1.php [QSA,L]
 
     # Serve existing files and directories directly

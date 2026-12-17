@@ -267,6 +267,8 @@ $footerMapLink = 'https://www.google.com/maps/search/?api=1&query=' . rawurlenco
     </div>
 </footer>
 
+<?php require dirname(__DIR__) . '/partials/school-assistant.php'; ?>
+
 <script>
     (function () {
         const flashWrap = document.getElementById('publicFlashBanner');

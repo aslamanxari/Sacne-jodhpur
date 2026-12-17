@@ -5,7 +5,7 @@ final class Database
 {
     private static ?PDO $instance = null;
 
-    private const DB_HOST = '127.0.0.1';
+    private const DB_HOST = 'localhost';
     private const DB_NAME = 'sacne_db';
     private const DB_USER = 'root';
     private const DB_PASS = '';
